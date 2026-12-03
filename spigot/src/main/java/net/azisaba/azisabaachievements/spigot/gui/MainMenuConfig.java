@@ -99,9 +99,15 @@ public final class MainMenuConfig {
                     }
                 }
                 Material item = parseMaterial(b.getString("item"), path + ".item");
+                String typeName = b.getString("type", "category").toUpperCase(Locale.ROOT);
+                if (typeName.equals("SEASONAL")) {
+                    logger.warning("gui.yml: " + path + ".type: seasonal was removed (limited-time achievements are " +
+                            "shown in their category); the button is skipped");
+                    continue;
+                }
                 ButtonType type;
                 try {
-                    type = ButtonType.valueOf(b.getString("type", "category").toUpperCase(Locale.ROOT));
+                    type = ButtonType.valueOf(typeName);
                 } catch (IllegalArgumentException e) {
                     throw new IllegalArgumentException("gui.yml: " + path + ".type is invalid: " + b.getString("type"));
                 }
@@ -162,7 +168,6 @@ public final class MainMenuConfig {
 
     public enum ButtonType {
         CATEGORY,
-        SEASONAL,
         LEGACY,
     }
 

@@ -13,8 +13,6 @@ gui.achievementMainScreen.diverse.title: "%%GOLD%%DIVERSE"
 gui.achievementMainScreen.sclat.title: "%%GOLD%%Sclat"
 gui.achievementMainScreen.vanilife.title: "%%GOLD%%Vanilife" # Not an official English translation
 gui.achievementMainScreen.despawn.title: "%%GOLD%%Despawn"
-gui.achievementMainScreen.seasonal.title: "%%GREEN%%Seasonal Achievements"
-gui.achievementMainScreen.seasonal.description: "%%YELLOW%%These achievements are only available for a limited time."
 gui.achievementMainScreen.legacy.title: "%%GREEN%%Legacy Achievements"
 gui.achievementMainScreen.legacy.description: |
   %%YELLOW%%These achievements are no longer obtainable
@@ -28,3 +26,9 @@ gui.achievementListScreen.entry.best: "%%GOLD%%Best: %s%s%%GRAY%% (goal: %%GREEN
 gui.achievementListScreen.entry.unlocked_by: "%%GRAY%%This achievement is unlocked by %%WHITE%%%,.3f%%%%GRAY%% of players"
 gui.achievementListScreen.category.points: "%%GRAY%%Points: %%YELLOW%%%,d%%GRAY%%/%%YELLOW%%%,d %%GRAY%%(%.1f%%)"
 gui.achievementListScreen.category.unlocked: "%%GRAY%%Unlocked: %%AQUA%%%,d%%GRAY%%/%%AQUA%%%,d %%GRAY%%(%.1f%%)"
+gui.achievementListScreen.entry.period.active: "%%YELLOW%%Limited time: until %%WHITE%%%s %%GRAY%%(%s left)"
+gui.achievementListScreen.entry.period.upcoming: "%%GRAY%%Limited time: from %s"
+gui.achievementListScreen.entry.period.ended: "%%RED%%Event ended %%GRAY%%(until %s)"
+gui.duration.days: "%dd %dh"
+gui.duration.hours: "%dh %dm"
+gui.duration.minutes: "%dm"

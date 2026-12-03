@@ -5,7 +5,10 @@ import net.azisaba.azisabaachievements.api.achievement.AchievementData;
 import net.azisaba.azisabaachievements.api.achievement.AchievementFlags;
 import net.azisaba.azisabaachievements.api.achievement.AchievementHideFlags;
 import net.azisaba.azisabaachievements.api.achievement.AchievementTranslationData;
+import net.azisaba.azisabaachievements.api.achievement.StatData;
+import net.azisaba.azisabaachievements.api.achievement.StatPeriodState;
 import net.azisaba.azisabaachievements.api.achievement.StatType;
+import net.azisaba.azisabaachievements.common.util.PeriodFormat;
 import net.azisaba.azisabaachievements.spigot.data.AchievementDataCache;
 import net.azisaba.azisabaachievements.spigot.data.TranslatedAchievement;
 import net.azisaba.azisabaachievements.spigot.event.AchievementListScreenClickEvent;
@@ -24,6 +27,8 @@ import org.bukkit.inventory.meta.ItemMeta;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
+import java.time.Duration;
+import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -152,6 +157,7 @@ public class AchievementListScreen extends Screen {
                                 .join()
                                 .stream()
                                 .filter(child -> !child.getFlags().contains(AchievementFlags.CATEGORY))
+                                .filter(child -> view.isAvailable(child) || view.isUnlocked(child))
                                 .collect(Collectors.toSet());
                 Set<AchievementData> unlockedChildren = children.stream().filter(view::isUnlocked).collect(Collectors.toSet());
                 long allPoints = children.stream().mapToLong(AchievementData::getPoint).sum();
@@ -171,6 +177,7 @@ public class AchievementListScreen extends Screen {
                 lore.add(SMessages.getFormattedMessage(player, "gui.achievementListScreen.entry.points",
                         achievement.getData().getPoint()));
                 addProgressLore(lore, data, color);
+                addPeriodLore(lore, data);
             }
             if (achievement.getData().getHidden() != AchievementHideFlags.NEVER) {
                 lore.add(SMessages.getFormattedMessage(player, "gui.achievementListScreen.hidden"));
@@ -220,6 +227,47 @@ public class AchievementListScreen extends Screen {
             default:
                 break;
         }
+    }
+
+    private void addPeriodLore(@NotNull List<String> lore, @NotNull AchievementData data) {
+        StatPeriodState state = view.getPeriodState(data);
+        StatData stat = view.getStat(data);
+        if (state == null || stat == null) {
+            return;
+        }
+        ZoneId zone = SpigotPlugin.getPlugin(SpigotPlugin.class).getPluginConfig().timezone;
+        switch (state) {
+            case UPCOMING:
+                lore.add(SMessages.getFormattedMessage(player, "gui.achievementListScreen.entry.period.upcoming",
+                        PeriodFormat.format(stat.getStartsAt(), zone)));
+                break;
+            case ACTIVE:
+                if (stat.getEndsAt() != null) {
+                    lore.add(SMessages.getFormattedMessage(player, "gui.achievementListScreen.entry.period.active",
+                            PeriodFormat.format(stat.getEndsAt(), zone),
+                            formatRemaining(Duration.between(view.getNow(), stat.getEndsAt()))));
+                }
+                break;
+            case ENDED:
+                lore.add(SMessages.getFormattedMessage(player, "gui.achievementListScreen.entry.period.ended",
+                        PeriodFormat.format(stat.getEndsAt(), zone)));
+                break;
+            default:
+                break;
+        }
+    }
+
+    private @NotNull String formatRemaining(@NotNull Duration remaining) {
+        long minutes = Math.max(1, (remaining.getSeconds() + 59) / 60);
+        long days = minutes / (60 * 24);
+        long hours = minutes / 60 % 24;
+        if (days > 0) {
+            return SMessages.getFormattedMessage(player, "gui.duration.days", days, hours);
+        }
+        if (hours > 0) {
+            return SMessages.getFormattedMessage(player, "gui.duration.hours", hours, minutes % 60);
+        }
+        return SMessages.getFormattedMessage(player, "gui.duration.minutes", minutes);
     }
 
     private boolean hasNextPage() {

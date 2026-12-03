@@ -32,7 +32,7 @@ import org.jetbrains.annotations.Nullable;
 import java.util.function.Function;
 
 public interface PacketRegistry {
-    int PROTOCOL_ID = 3;
+    int PROTOCOL_ID = 4;
 
     default void registerCommonPackets() {
         Logger.getCurrentLogger().info("Protocol ID is " + PROTOCOL_ID);

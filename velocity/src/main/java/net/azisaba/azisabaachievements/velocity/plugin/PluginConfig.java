@@ -1,6 +1,7 @@
 package net.azisaba.azisabaachievements.velocity.plugin;
 
 import net.azisaba.azisabaachievements.common.sql.DatabaseConfig;
+import net.azisaba.azisabaachievements.common.util.PeriodFormat;
 import ninja.leaping.configurate.ConfigurationNode;
 import ninja.leaping.configurate.yaml.YAMLConfigurationLoader;
 import org.jetbrains.annotations.Contract;
@@ -10,6 +11,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.ZoneId;
 import java.util.Properties;
 
 public class PluginConfig {
@@ -18,6 +20,7 @@ public class PluginConfig {
     public final String redisUsername;
     public final String redisPassword;
     public final DatabaseConfig databaseConfig;
+    public final ZoneId timezone;
 
     public PluginConfig(@NotNull Path configPath) throws IOException {
         if (Files.notExists(configPath)) {
@@ -33,6 +36,7 @@ public class PluginConfig {
         this.redisUsername = node.getNode("redis", "username").getString();
         this.redisPassword = node.getNode("redis", "password").getString();
         this.databaseConfig = loadDatabaseConfig(node.getNode("database"));
+        this.timezone = PeriodFormat.parseZone(node.getNode("timezone").getString("Asia/Tokyo"));
     }
 
     @Contract("_ -> new")

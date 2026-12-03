@@ -61,7 +61,8 @@ public interface AchievementManager {
     /**
      * Updates a stat value of a player, then evaluates the achievements that refer to the stat. On the server side,
      * the value is written through the registered {@link StatProvider}. The future will be completed exceptionally if
-     * the stat does not exist, the operation does not support the stat type, or the provider does not support writes.
+     * the stat does not exist, the stat is outside its period, the operation does not support the stat type, or the
+     * provider does not support writes.
      * @param uuid the player uuid
      * @param stat the stat key
      * @param operation the operation

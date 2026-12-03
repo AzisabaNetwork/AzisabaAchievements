@@ -11,8 +11,6 @@ gui.achievementMainScreen.diverse.title: "%%GOLD%%DIVERSE"
 gui.achievementMainScreen.sclat.title: "%%GOLD%%Sclat"
 gui.achievementMainScreen.vanilife.title: "%%GOLD%%ばにらいふ！"
 gui.achievementMainScreen.despawn.title: "%%GOLD%%Despawn"
-gui.achievementMainScreen.seasonal.title: "%%GREEN%%シーズン実績"
-gui.achievementMainScreen.seasonal.description: "%%YELLOW%%これらの実績は期間限定で解除が可能です。"
 gui.achievementMainScreen.legacy.title: "%%GREEN%%古い実績"
 gui.achievementMainScreen.legacy.description: |
   %%YELLOW%%これらの実績は現在は解除できません。
@@ -25,3 +23,9 @@ gui.achievementListScreen.entry.best: "%%GOLD%%ベスト記録: %s%s%%GRAY%% (�
 gui.achievementListScreen.entry.unlocked_by: "%%GRAY%%この実績は%%WHITE%%%,.3f%%%%GRAY%%のプレイヤーが解除済み"
 gui.achievementListScreen.category.points: "%%GRAY%%ポイント: %%YELLOW%%%,d%%GRAY%%/%%YELLOW%%%,d %%GRAY%%(%.1f%%)"
 gui.achievementListScreen.category.unlocked: "%%GRAY%%解除済み: %%AQUA%%%,d%%GRAY%%/%%AQUA%%%,d %%GRAY%%(%.1f%%)"
+gui.achievementListScreen.entry.period.active: "%%YELLOW%%期間限定: %%WHITE%%%s%%YELLOW%% まで %%GRAY%%(残り %s)"
+gui.achievementListScreen.entry.period.upcoming: "%%GRAY%%期間限定: %s から"
+gui.achievementListScreen.entry.period.ended: "%%RED%%期間終了 %%GRAY%%(%s まで)"
+gui.duration.days: "%d日%d時間"
+gui.duration.hours: "%d時間%d分"
+gui.duration.minutes: "%d分"

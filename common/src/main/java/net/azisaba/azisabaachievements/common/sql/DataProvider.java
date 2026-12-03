@@ -18,6 +18,7 @@ import org.jetbrains.annotations.Unmodifiable;
 
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.time.Instant;
 import java.util.AbstractMap;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -50,9 +51,25 @@ public class DataProvider {
         );
     }
 
+    /**
+     * Selects the columns read by {@link #readStat(ResultSet)}. Append a {@code WHERE} clause as needed.
+     */
+    public static final String STAT_SELECT = "SELECT `id`, `key`, `type`, `starts_at`, `ends_at` FROM `stats`";
+
     @Contract(pure = true)
     public static @NotNull StatData readStat(@NotNull ResultSet rs) throws SQLException {
-        return new StatData(rs.getLong("id"), Key.key(rs.getString("key")), StatType.valueOf(rs.getString("type")));
+        return new StatData(
+                rs.getLong("id"),
+                Key.key(rs.getString("key")),
+                StatType.valueOf(rs.getString("type")),
+                readInstant(rs, "starts_at"),
+                readInstant(rs, "ends_at")
+        );
+    }
+
+    private static @Nullable Instant readInstant(@NotNull ResultSet rs, @NotNull String column) throws SQLException {
+        long millis = rs.getLong(column);
+        return rs.wasNull() ? null : Instant.ofEpochMilli(millis);
     }
 
     @Contract(pure = true)
@@ -121,7 +138,7 @@ public class DataProvider {
     @Contract(pure = true)
     public static @Nullable StatData getStatByKey(@NotNull QueryExecutor queryExecutor, @NotNull Key key) {
         try {
-            return queryExecutor.query("SELECT `id`, `key`, `type` FROM `stats` WHERE `key` = ?", ps -> {
+            return queryExecutor.query(STAT_SELECT + " WHERE `key` = ?", ps -> {
                 ps.setString(1, key.toString());
                 try (ResultSet rs = ps.executeQuery()) {
                     return rs.next() ? readStat(rs) : null;
@@ -135,7 +152,7 @@ public class DataProvider {
     @Contract(pure = true)
     public static @NotNull Set<StatData> getAllStats(@NotNull QueryExecutor queryExecutor) {
         try {
-            return queryExecutor.query("SELECT `id`, `key`, `type` FROM `stats`", ps -> {
+            return queryExecutor.query(STAT_SELECT, ps -> {
                 try (ResultSet rs = ps.executeQuery()) {
                     Set<StatData> set = new HashSet<>();
                     while (rs.next()) {

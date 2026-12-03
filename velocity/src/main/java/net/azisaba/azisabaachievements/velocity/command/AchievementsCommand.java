@@ -19,6 +19,7 @@ import net.azisaba.azisabaachievements.common.data.PlayerData;
 import net.azisaba.azisabaachievements.common.sql.DataProvider;
 import net.azisaba.azisabaachievements.common.sql.DatabaseManager;
 import net.azisaba.azisabaachievements.common.sql.ProgressStore;
+import net.azisaba.azisabaachievements.common.util.PeriodFormat;
 import net.azisaba.azisabaachievements.velocity.achievement.VelocityAchievementManager;
 import net.azisaba.azisabaachievements.velocity.reward.RewardService;
 import net.kyori.adventure.text.Component;
@@ -28,6 +29,8 @@ import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
 import java.sql.SQLException;
+import java.time.Instant;
+import java.time.ZoneId;
 import java.util.Arrays;
 import java.util.Comparator;
 import java.util.List;
@@ -41,10 +44,12 @@ import java.util.stream.Collectors;
 public class AchievementsCommand extends AbstractCommand {
     private final DatabaseManager queryExecutor;
     private final RewardService rewardService;
+    private final ZoneId timezone;
 
-    public AchievementsCommand(@NotNull DatabaseManager queryExecutor, @NotNull RewardService rewardService) {
+    public AchievementsCommand(@NotNull DatabaseManager queryExecutor, @NotNull RewardService rewardService, @NotNull ZoneId timezone) {
         this.queryExecutor = queryExecutor;
         this.rewardService = rewardService;
+        this.timezone = timezone;
     }
 
     @Override
@@ -170,6 +175,22 @@ public class AchievementsCommand extends AbstractCommand {
                                         .executes(ctx -> showStatInfo(ctx.getSource(), ExtraArgType.getKey(ctx, "key")))
                                 )
                         )
+                        .then(literal("period")
+                                .then(argument("key", StringArgumentType.string())
+                                        .suggests(suggestStatKey(queryExecutor))
+                                        .then(literal("set")
+                                                .then(argument("range", StringArgumentType.greedyString())
+                                                        .executes(ctx -> setStatPeriod(
+                                                                ctx.getSource(),
+                                                                ExtraArgType.getKey(ctx, "key"),
+                                                                getString(ctx, "range")))
+                                                )
+                                        )
+                                        .then(literal("clear")
+                                                .executes(ctx -> clearStatPeriod(ctx.getSource(), ExtraArgType.getKey(ctx, "key")))
+                                        )
+                                )
+                        )
                 )
                 .then(literal("player")
                         .then(argument("player", StringArgumentType.word())
@@ -220,7 +241,67 @@ public class AchievementsCommand extends AbstractCommand {
         }
         for (StatData stat : stats) {
             source.sendMessage(Component.text(stat.getKey() + " ", NamedTextColor.GREEN)
-                    .append(Component.text("(" + stat.getType().name().toLowerCase(Locale.ROOT) + ")", NamedTextColor.GRAY)));
+                    .append(Component.text("(" + stat.getType().name().toLowerCase(Locale.ROOT) + ")", NamedTextColor.GRAY))
+                    .append(Component.text(describePeriod(stat), NamedTextColor.YELLOW)));
+        }
+        return 1;
+    }
+
+    /**
+     * Describes the period of a stat, e.g. {@code " [2026-12-01 00:00 ~ 2026-12-25 00:00 (Asia/Tokyo), active]"}.
+     * Empty if the stat has no period.
+     */
+    private @NotNull String describePeriod(@NotNull StatData stat) {
+        if (!stat.isLimited()) {
+            return "";
+        }
+        return " [" + PeriodFormat.format(stat.getStartsAt(), timezone) + " ~ " + PeriodFormat.format(stat.getEndsAt(), timezone)
+                + " (" + timezone.getId() + "), " + stat.getPeriodState(Instant.now()).name().toLowerCase(Locale.ROOT) + "]";
+    }
+
+    private int setStatPeriod(@NotNull CommandSource source, @NotNull Key key, @NotNull String range) {
+        String[] args = range.trim().split("\\s+");
+        if (args.length != 2) {
+            source.sendMessage(Component.text("Usage: /vachievements stat period <key> set <start|-> <end|->", NamedTextColor.RED));
+            source.sendMessage(Component.text("e.g. 2026-12-24T18:00 2026-12-26 (" + timezone.getId()
+                    + " unless an offset such as +09:00 is given; the end is exclusive)", NamedTextColor.GRAY));
+            return 0;
+        }
+        Instant startsAt;
+        Instant endsAt;
+        try {
+            startsAt = PeriodFormat.parse(args[0], timezone);
+            endsAt = PeriodFormat.parse(args[1], timezone);
+        } catch (IllegalArgumentException e) {
+            source.sendMessage(Component.text(e.getMessage(), NamedTextColor.RED));
+            return 0;
+        }
+        if (startsAt == null && endsAt == null) {
+            source.sendMessage(Component.text("Both sides are open; use /vachievements stat period " + key + " clear instead", NamedTextColor.RED));
+            return 0;
+        }
+        return updateStatPeriod(source, key, startsAt, endsAt);
+    }
+
+    private int clearStatPeriod(@NotNull CommandSource source, @NotNull Key key) {
+        return updateStatPeriod(source, key, null, null);
+    }
+
+    private int updateStatPeriod(@NotNull CommandSource source, @NotNull Key key, @Nullable Instant startsAt, @Nullable Instant endsAt) {
+        StatData stat;
+        try {
+            stat = ProgressStore.setStatPeriod(queryExecutor, key, startsAt, endsAt);
+        } catch (IllegalArgumentException e) {
+            source.sendMessage(Component.text(e.getMessage(), NamedTextColor.RED));
+            return 0;
+        } catch (SQLException e) {
+            throw new RuntimeException(e);
+        }
+        VelocityAchievementManager.sendServerData(queryExecutor);
+        if (stat.isLimited()) {
+            source.sendMessage(Component.text("Set the period of " + key + ":" + describePeriod(stat), NamedTextColor.GREEN));
+        } else {
+            source.sendMessage(Component.text("Removed the period of " + key, NamedTextColor.GREEN));
         }
         return 1;
     }
@@ -259,6 +340,9 @@ public class AchievementsCommand extends AbstractCommand {
         }
         List<Key> achievements = DataProvider.getAchievementKeysByStat(queryExecutor, key);
         source.sendMessage(Component.text(key + " (" + stat.getType().name().toLowerCase(Locale.ROOT) + ")", NamedTextColor.GREEN));
+        if (stat.isLimited()) {
+            source.sendMessage(Component.text("Period:" + describePeriod(stat), NamedTextColor.YELLOW));
+        }
         source.sendMessage(Component.text("Referenced by " + achievements.size() + " achievement(s)", NamedTextColor.GRAY));
         for (Key achievement : achievements) {
             AchievementData data = DataProvider.getAchievementByKey(queryExecutor, achievement);
@@ -278,7 +362,7 @@ public class AchievementsCommand extends AbstractCommand {
             condition = "none (unlocked directly)";
         } else {
             StatData stat = DataProvider.getStatByKey(queryExecutor, data.getStat());
-            condition = describeCondition(data, stat);
+            condition = describeCondition(data, stat) + (stat == null ? "" : describePeriod(stat));
         }
         source.sendMessage(Component.text(key.toString(), NamedTextColor.GREEN));
         source.sendMessage(Component.text("Condition: " + condition, NamedTextColor.GRAY));

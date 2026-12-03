@@ -20,6 +20,7 @@ import net.azisaba.azisabaachievements.api.util.Either;
 import net.azisaba.azisabaachievements.api.util.MagicConstantBitField;
 import org.junit.jupiter.api.Test;
 
+import java.time.Instant;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
@@ -132,5 +133,20 @@ public class StatPacketTest {
         assertEquals(Collections.singletonList(stat), decoded.getStats());
         assertEquals(Arrays.asList(withStat, withoutStat), decoded.getAchievements());
         assertEquals(3, decoded.getPlayerCount());
+    }
+
+    @Test
+    public void dataResultPacketPreservesStatPeriod() {
+        StatData open = new StatData(-1, Key.key("azisaba:kill/zombie"), StatType.COUNTER);
+        StatData limited = new StatData(-1, Key.key("event:xmas2026/kills"), StatType.COUNTER,
+                Instant.ofEpochMilli(1_798_000_000_000L), Instant.ofEpochMilli(1_798_500_000_000L));
+        StatData endOnly = new StatData(-1, Key.key("event:xmas2026/flag"), StatType.FLAG,
+                null, Instant.ofEpochMilli(1_798_500_000_000L));
+        PacketByteBuf buf = buffer();
+        new PacketServerDataResult(Arrays.asList(open, limited, endOnly), Collections.emptyList(),
+                Collections.emptyList(), Collections.emptyList(), 0).write(buf);
+
+        PacketServerDataResult decoded = new PacketServerDataResult(buf);
+        assertEquals(Arrays.asList(open, limited, endOnly), decoded.getStats());
     }
 }

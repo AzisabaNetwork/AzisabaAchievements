@@ -3,6 +3,11 @@ name: CodeWiki
 on:
   push:
   workflow_dispatch:
+    inputs:
+      custom_instruction:
+        type: string
+        default: ""
+        description: "Custom instruction for CodeWiki"
 
 permissions:
   contents: write
@@ -30,6 +35,7 @@ jobs:
           publish_target: wiki
           github_token: ${{ github.token }}
           instructions: |
+            ${{ inputs.custom_instruction }}
             日本語Wikiを更新してください。
             - 初回(ファイルが空っぽの場合や中身が実質的にないとき)は、現状のコードを調査したうえで必要そうなページを書いてください。
             - コマンド一覧や機能一覧みたいなページを作るときは、「用途から探す」といった項目も用意してください。

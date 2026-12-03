@@ -1,10 +1,7 @@
 package net.azisaba.azisabaachievements.spigot.gui;
 
-import net.azisaba.azisabaachievements.api.Key;
 import net.azisaba.azisabaachievements.api.achievement.AchievementData;
 import net.azisaba.azisabaachievements.api.achievement.AchievementFlags;
-import net.azisaba.azisabaachievements.api.achievement.AchievementHideFlags;
-import net.azisaba.azisabaachievements.api.achievement.PlayerAchievementData;
 import net.azisaba.azisabaachievements.spigot.data.TranslatedAchievement;
 import net.azisaba.azisabaachievements.spigot.message.SMessages;
 import net.azisaba.azisabaachievements.spigot.util.PlayerUtil;
@@ -20,9 +17,7 @@ import org.jetbrains.annotations.Contract;
 import org.jetbrains.annotations.NotNull;
 
 import java.util.Arrays;
-import java.util.HashMap;
 import java.util.List;
-import java.util.Map;
 import java.util.Set;
 import java.util.function.Predicate;
 import java.util.stream.Collectors;
@@ -31,28 +26,20 @@ import java.util.stream.Stream;
 public class AchievementsMainScreen extends Screen {
     private final Player player;
     private final List<TranslatedAchievement> achievements;
-    private final Map<Key, Long> counts = new HashMap<>();
+    private final ProgressView view;
     private final MainMenuConfig config;
 
-    public AchievementsMainScreen(@NotNull Player player, @NotNull List<TranslatedAchievement> achievements, @NotNull Set<PlayerAchievementData> playerAchievements) {
-        this(player, achievements, playerAchievements, MainMenuConfig.get());
+    public AchievementsMainScreen(@NotNull Player player, @NotNull List<TranslatedAchievement> achievements, @NotNull ProgressView view) {
+        this(player, achievements, view, MainMenuConfig.get());
     }
 
-    private AchievementsMainScreen(@NotNull Player player, @NotNull List<TranslatedAchievement> achievements, @NotNull Set<PlayerAchievementData> playerAchievements, @NotNull MainMenuConfig config) {
+    private AchievementsMainScreen(@NotNull Player player, @NotNull List<TranslatedAchievement> achievements, @NotNull ProgressView view, @NotNull MainMenuConfig config) {
         super(null, config.rows * 9, SMessages.getFormattedMessage(player, "gui.achievementMainScreen.title"));
         this.player = player;
         this.config = config;
         this.achievements = achievements;
-        initCounts(playerAchievements);
+        this.view = view;
         initInventory();
-    }
-
-    private void initCounts(@NotNull Set<PlayerAchievementData> playerAchievements) {
-        for (PlayerAchievementData data : playerAchievements) {
-            if (counts.getOrDefault(data.getAchievementKey(), 0L) < data.getCount() || data.getCount() < 0) {
-                counts.put(data.getAchievementKey(), data.getCount());
-            }
-        }
     }
 
     private @NotNull Set<AchievementData> getUnlockedAchievements() {
@@ -60,7 +47,7 @@ public class AchievementsMainScreen extends Screen {
                 .stream()
                 .map(TranslatedAchievement::getData)
                 .filter(data -> !data.getFlags().contains(AchievementFlags.CATEGORY))
-                .filter(data -> counts.getOrDefault(data.getKey(), 0L) >= data.getCount())
+                .filter(view::isUnlocked)
                 .collect(Collectors.toSet());
     }
 
@@ -104,33 +91,32 @@ public class AchievementsMainScreen extends Screen {
         setItem(config.playerHeadSlot, stack);
     }
 
-    public static boolean filterHiddenAchievements(@NotNull AchievementData data, @NotNull Map<Key, Long> counts) {
-        if (data.getHidden() == AchievementHideFlags.NEVER) {
-            return true;
+    public static boolean filterHiddenAchievements(@NotNull AchievementData data, @NotNull ProgressView view) {
+        switch (data.getHidden()) {
+            case NEVER:
+                return true;
+            case UNLESS_PROGRESS:
+                return view.hasProgress(data);
+            case UNLESS_UNLOCKED:
+                return view.isUnlocked(data);
+            default:
+                return false;
         }
-        if (data.getHidden() == AchievementHideFlags.UNLESS_PROGRESS && counts.getOrDefault(data.getKey(), 0L) > 0) {
-            return true;
-        }
-        return data.getHidden() == AchievementHideFlags.UNLESS_UNLOCKED && counts.getOrDefault(data.getKey(), 0L) >= data.getCount();
     }
 
     @Contract(pure = true)
-    public static int compareAchievementData(@NotNull Map<Key, Long> counts, @NotNull AchievementData a, @NotNull AchievementData b) {
-        if (a.getFlags().contains(AchievementFlags.CATEGORY) && !b.getFlags().contains(AchievementFlags.CATEGORY)) {
-            return -1;
+    public static int compareAchievementData(@NotNull ProgressView view, @NotNull AchievementData a, @NotNull AchievementData b) {
+        boolean aCategory = a.getFlags().contains(AchievementFlags.CATEGORY);
+        boolean bCategory = b.getFlags().contains(AchievementFlags.CATEGORY);
+        if (aCategory != bCategory) {
+            return aCategory ? -1 : 1;
         }
-        if (!a.getFlags().contains(AchievementFlags.CATEGORY) && b.getFlags().contains(AchievementFlags.CATEGORY)) {
-            return 1;
+        boolean aUnlocked = view.isUnlocked(a);
+        boolean bUnlocked = view.isUnlocked(b);
+        if (aUnlocked != bUnlocked) {
+            return aUnlocked ? -1 : 1;
         }
-        if (counts.getOrDefault(a.getKey(), 0L) >= a.getCount() &&
-                counts.getOrDefault(b.getKey(), 0L) < b.getCount()) {
-            return -1;
-        }
-        if (counts.getOrDefault(a.getKey(), 0L) < a.getCount() &&
-                counts.getOrDefault(b.getKey(), 0L) >= b.getCount()) {
-            return 1;
-        }
-        int diffProgress = Long.compare(counts.getOrDefault(b.getKey(), 0L), counts.getOrDefault(a.getKey(), 0L));
+        int diffProgress = Double.compare(view.getCompletion(b), view.getCompletion(a));
         if (diffProgress != 0) {
             return diffProgress;
         }
@@ -187,11 +173,11 @@ public class AchievementsMainScreen extends Screen {
                     screen.achievements
                             .stream()
                             .filter(achievement -> filter.test(achievement.getData()) &&
-                                    filterHiddenAchievements(achievement.getData(), screen.counts))
-                            .sorted((a, b) -> compareAchievementData(screen.counts, a.getData(), b.getData()))
+                                    filterHiddenAchievements(achievement.getData(), screen.view))
+                            .sorted((a, b) -> compareAchievementData(screen.view, a.getData(), b.getData()))
                             .collect(Collectors.toList());
             String title = button.getName(screen.player);
-            screen.player.openInventory(new AchievementListScreen(screen.inventory, screen.player, list, screen.counts, title).getInventory());
+            screen.player.openInventory(new AchievementListScreen(screen.inventory, screen.player, list, screen.view, title).getInventory());
         }
     }
 }

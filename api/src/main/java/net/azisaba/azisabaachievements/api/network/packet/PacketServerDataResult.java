@@ -3,6 +3,7 @@ package net.azisaba.azisabaachievements.api.network.packet;
 import net.azisaba.azisabaachievements.api.Key;
 import net.azisaba.azisabaachievements.api.achievement.AchievementData;
 import net.azisaba.azisabaachievements.api.achievement.AchievementTranslationData;
+import net.azisaba.azisabaachievements.api.achievement.StatData;
 import net.azisaba.azisabaachievements.api.network.Packet;
 import net.azisaba.azisabaachievements.api.network.PacketByteBuf;
 import net.azisaba.azisabaachievements.api.network.ServerPacketListener;
@@ -20,6 +21,7 @@ import java.util.Map;
  * @see PacketProxyRequestData
  */
 public class PacketServerDataResult extends Packet<ServerPacketListener> {
+    private final List<StatData> stats;
     private final List<AchievementData> achievements;
     private final List<AchievementTranslationData> achievementTranslations;
     private final List<Map.Entry<Key, Long>> unlockedPlayers;
@@ -27,6 +29,7 @@ public class PacketServerDataResult extends Packet<ServerPacketListener> {
 
     public PacketServerDataResult(@NotNull PacketByteBuf buf) {
         super(buf);
+        this.stats = buf.readWithCodec(StatData.NETWORK_CODEC.list());
         this.achievements = buf.readWithCodec(AchievementData.NETWORK_CODEC.list());
         this.achievementTranslations = buf.readWithCodec(AchievementTranslationData.NETWORK_CODEC.list());
         this.unlockedPlayers = buf.readWithCodec(ExtraCodecs.entry(Key.CODEC, Codec.LONG).list());
@@ -34,12 +37,14 @@ public class PacketServerDataResult extends Packet<ServerPacketListener> {
     }
 
     public PacketServerDataResult(
+            @NotNull Collection<StatData> stats,
             @NotNull Collection<AchievementData> achievements,
             @NotNull Collection<AchievementTranslationData> achievementTranslations,
             @NotNull List<Map.Entry<Key, Long>> unlockedPlayers,
             int playerCount
     ) {
         super(PacketByteBuf.EMPTY);
+        this.stats = new ArrayList<>(stats);
         this.achievements = new ArrayList<>(achievements);
         this.achievementTranslations = new ArrayList<>(achievementTranslations);
         this.unlockedPlayers = unlockedPlayers;
@@ -48,6 +53,7 @@ public class PacketServerDataResult extends Packet<ServerPacketListener> {
 
     @Override
     public void write(@NotNull PacketByteBuf buf) {
+        buf.writeWithCodec(this.stats, StatData.NETWORK_CODEC.list());
         buf.writeWithCodec(this.achievements, AchievementData.NETWORK_CODEC.list());
         buf.writeWithCodec(this.achievementTranslations, AchievementTranslationData.NETWORK_CODEC.list());
         buf.writeWithCodec(this.unlockedPlayers, ExtraCodecs.entry(Key.CODEC, Codec.LONG).list());
@@ -57,6 +63,11 @@ public class PacketServerDataResult extends Packet<ServerPacketListener> {
     @Override
     public void handle(@NotNull ServerPacketListener packetListener) {
         packetListener.handle(this);
+    }
+
+    @NotNull
+    public Collection<StatData> getStats() {
+        return stats;
     }
 
     @NotNull

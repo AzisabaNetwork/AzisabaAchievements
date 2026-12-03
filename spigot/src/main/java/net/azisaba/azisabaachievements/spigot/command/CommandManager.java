@@ -4,10 +4,10 @@ import net.azisaba.azisabaachievements.spigot.commands.CommandAddTranslation;
 import net.azisaba.azisabaachievements.spigot.commands.CommandCreate;
 import net.azisaba.azisabaachievements.spigot.commands.CommandDumpProtocol;
 import net.azisaba.azisabaachievements.spigot.commands.CommandHelp;
-import net.azisaba.azisabaachievements.spigot.commands.CommandProgress;
 import net.azisaba.azisabaachievements.spigot.commands.CommandReloadGui;
-import net.azisaba.azisabaachievements.spigot.commands.CommandSetProgress;
+import net.azisaba.azisabaachievements.spigot.commands.CommandStat;
 import net.azisaba.azisabaachievements.spigot.commands.CommandSync;
+import net.azisaba.azisabaachievements.spigot.commands.CommandUnlock;
 import net.azisaba.azisabaachievements.spigot.plugin.SpigotPlugin;
 import org.jetbrains.annotations.Contract;
 import org.jetbrains.annotations.NotNull;
@@ -42,10 +42,10 @@ public final class CommandManager {
         COMMANDS.clear();
         registerCommand(new CommandHelp());
         registerCommand(new CommandDumpProtocol());
-        registerCommand(new CommandCreate());
+        registerCommand(new CommandCreate(plugin.getAchievementDataCache()));
         registerCommand(new CommandAddTranslation(plugin.getAchievementDataCache()));
-        registerCommand(new CommandProgress(plugin.getAchievementDataCache()));
-        registerCommand(new CommandSetProgress(plugin.getAchievementDataCache()));
+        registerCommand(new CommandStat(plugin.getAchievementDataCache()));
+        registerCommand(new CommandUnlock(plugin.getAchievementDataCache()));
         registerCommand(new CommandSync(plugin.getAchievementDataCache()));
         registerCommand(new CommandReloadGui(plugin));
     }

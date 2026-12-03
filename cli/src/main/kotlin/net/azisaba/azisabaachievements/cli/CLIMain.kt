@@ -10,8 +10,8 @@ import net.azisaba.azisabaachievements.api.network.PacketRegistryPair
 import net.azisaba.azisabaachievements.cli.achievement.CLIAchievementManager
 import net.azisaba.azisabaachievements.cli.commands.CommandCreate
 import net.azisaba.azisabaachievements.cli.commands.CommandDumpProtocol
-import net.azisaba.azisabaachievements.cli.commands.CommandProgress
-import net.azisaba.azisabaachievements.cli.commands.CommandProgressAll
+import net.azisaba.azisabaachievements.cli.commands.CommandStat
+import net.azisaba.azisabaachievements.cli.commands.CommandStatAll
 import net.azisaba.azisabaachievements.cli.config.PluginConfig
 import net.azisaba.azisabaachievements.cli.network.CLIPacketListener
 import net.azisaba.azisabaachievements.common.network.PacketRegistryImpl
@@ -30,8 +30,8 @@ object CLIMain {
         parser.subcommands(
             CommandDumpProtocol,
             CommandCreate,
-            CommandProgress,
-            CommandProgressAll,
+            CommandStat,
+            CommandStatAll,
         )
     }
 

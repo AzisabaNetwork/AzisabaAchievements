@@ -3,7 +3,8 @@ package net.azisaba.azisabaachievements.spigot.data;
 import net.azisaba.azisabaachievements.api.Key;
 import net.azisaba.azisabaachievements.api.achievement.AchievementData;
 import net.azisaba.azisabaachievements.api.achievement.AchievementTranslationData;
-import net.azisaba.azisabaachievements.api.achievement.PlayerAchievementData;
+import net.azisaba.azisabaachievements.api.achievement.PlayerProgress;
+import net.azisaba.azisabaachievements.api.achievement.StatData;
 import net.azisaba.azisabaachievements.api.network.PacketSender;
 import net.azisaba.azisabaachievements.api.network.packet.PacketProxyRequestData;
 import net.azisaba.azisabaachievements.api.network.packet.PacketServerDataResult;
@@ -13,11 +14,9 @@ import org.jetbrains.annotations.NotNull;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
-import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
-import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
@@ -31,7 +30,8 @@ import java.util.concurrent.atomic.AtomicReference;
 public final class AchievementDataCache {
     private final AtomicReference<CompletableFuture<Void>> callback = new AtomicReference<>(null);
     private final Map<Key, TranslatedAchievement> achievements = new ConcurrentHashMap<>();
-    private final Map<UUID, Set<PlayerAchievementData>> playerAchievements = new ConcurrentHashMap<>();
+    private final AtomicReference<Map<Key, StatData>> stats = new AtomicReference<>(Collections.emptyMap());
+    private final Map<UUID, PlayerProgress> playerProgress = new ConcurrentHashMap<>();
     private final AtomicInteger playerCount = new AtomicInteger();
     private final PacketSender packetSender;
 
@@ -79,6 +79,11 @@ public final class AchievementDataCache {
      * @param packet the packet
      */
     public void load(@NotNull PacketServerDataResult packet) {
+        Map<Key, StatData> statMap = new HashMap<>();
+        for (StatData stat : packet.getStats()) {
+            statMap.put(stat.getKey(), stat);
+        }
+        stats.set(Collections.unmodifiableMap(statMap));
         Map<Key, TranslatedAchievement> map = new HashMap<>();
         Map<Key, Map<String, AchievementTranslationData>> translations = new HashMap<>();
         for (AchievementTranslationData translation : packet.getAchievementTranslations()) {
@@ -107,15 +112,61 @@ public final class AchievementDataCache {
         }
     }
 
-    public void replacePlayerProgress(@NotNull UUID uuid, @NotNull Map<Key, Long> progress) {
-        Set<PlayerAchievementData> set = Collections.synchronizedSet(new HashSet<>());
-        for (Map.Entry<Key, Long> entry : progress.entrySet()) {
-            if (entry.getValue() == 0L) {
-                continue;
-            }
-            set.add(new PlayerAchievementData(uuid, entry.getKey(), entry.getValue()));
-        }
-        playerAchievements.put(uuid, set);
+    /**
+     * Replaces the cached progress of a player.
+     * @param progress the progress
+     */
+    public void setPlayerProgress(@NotNull PlayerProgress progress) {
+        playerProgress.put(progress.getPlayerId(), progress);
+    }
+
+    /**
+     * Marks an achievement as unlocked in the cached progress of a player, if the player is cached.
+     * @param uuid the player uuid
+     * @param key the achievement key
+     */
+    public void addUnlocked(@NotNull UUID uuid, @NotNull Key key) {
+        playerProgress.computeIfPresent(uuid, (k, progress) -> progress.withUnlocked(Collections.singleton(key)));
+    }
+
+    /**
+     * Removes the cached progress of a player.
+     * @param uuid the player uuid
+     */
+    public void removePlayerProgress(@NotNull UUID uuid) {
+        playerProgress.remove(uuid);
+    }
+
+    /**
+     * Returns the cached progress of a player, or empty progress if the player is not cached.
+     * @param uuid the player uuid
+     * @return the progress
+     */
+    @Contract(pure = true)
+    public @NotNull PlayerProgress getPlayerProgress(@NotNull UUID uuid) {
+        PlayerProgress progress = playerProgress.get(uuid);
+        return progress == null ? PlayerProgress.empty(uuid) : progress;
+    }
+
+    /**
+     * Returns the stat definitions keyed by stat key. The map is unmodifiable.
+     * @return the stats
+     */
+    @Contract(pure = true)
+    public @NotNull Map<Key, StatData> getStats() {
+        return stats.get();
+    }
+
+    /**
+     * Adds a single stat to the cache.
+     * @param stat the stat
+     */
+    public void add(@NotNull StatData stat) {
+        stats.updateAndGet(map -> {
+            Map<Key, StatData> copy = new HashMap<>(map);
+            copy.put(stat.getKey(), stat);
+            return Collections.unmodifiableMap(copy);
+        });
     }
 
     /**
@@ -124,16 +175,6 @@ public final class AchievementDataCache {
      */
     public void add(@NotNull TranslatedAchievement achievement) {
         achievements.put(achievement.getData().getKey(), achievement);
-    }
-
-    /**
-     * Adds a single player achievement data to the cache.
-     * @param data the player achievement data
-     */
-    public void add(@NotNull PlayerAchievementData data) {
-        Set<PlayerAchievementData> set = playerAchievements.computeIfAbsent(data.getPlayerId(), k -> Collections.synchronizedSet(new HashSet<>()));
-        set.removeIf(d -> d.getAchievementKey().equals(data.getAchievementKey()));
-        set.add(data);
     }
 
     /**
@@ -153,17 +194,6 @@ public final class AchievementDataCache {
     @Contract(" -> new")
     public @NotNull List<TranslatedAchievement> getAchievementsAsList() {
         return new ArrayList<>(achievements.values());
-    }
-
-    /**
-     * Returns the player achievement data. The set is mutable and the changes will be reflected in the cache.
-     * The returned set is a synchronized set.
-     * @param uuid the player UUID
-     * @return the set
-     */
-    @Contract(pure = true)
-    public @NotNull Set<PlayerAchievementData> getPlayerAchievements(@NotNull UUID uuid) {
-        return playerAchievements.computeIfAbsent(uuid, k -> Collections.synchronizedSet(new HashSet<>()));
     }
 
     /**

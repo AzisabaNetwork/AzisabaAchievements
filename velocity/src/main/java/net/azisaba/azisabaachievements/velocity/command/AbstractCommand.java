@@ -18,6 +18,7 @@ import net.azisaba.azisabaachievements.api.AzisabaAchievementsProvider;
 import net.azisaba.azisabaachievements.api.Key;
 import net.azisaba.azisabaachievements.api.achievement.AchievementData;
 import net.azisaba.azisabaachievements.api.achievement.AchievementFlags;
+import net.azisaba.azisabaachievements.api.achievement.StatData;
 import net.azisaba.azisabaachievements.common.sql.DataProvider;
 import net.azisaba.azisabaachievements.common.util.QueryExecutor;
 import net.azisaba.azisabaachievements.velocity.message.VMessages;
@@ -107,6 +108,22 @@ public abstract class AbstractCommand {
                         .filter(e -> e.getFlags().contains(AchievementFlags.CATEGORY))
                         .map(e -> e.getKey().toString())
                         .map(s -> "\"" + s + "\""), builder);
+    }
+
+    private static long statsLastUpdated = 0;
+    private static Set<StatData> stats = null;
+
+    private static Set<StatData> getStats(@NotNull QueryExecutor queryExecutor) {
+        if (stats == null || System.currentTimeMillis() - statsLastUpdated > 1000 * 30) {
+            stats = DataProvider.getAllStats(queryExecutor);
+            statsLastUpdated = System.currentTimeMillis();
+        }
+        return stats;
+    }
+
+    @Contract(pure = true)
+    public static @NotNull SuggestionProvider<CommandSource> suggestStatKey(@NotNull QueryExecutor queryExecutor) {
+        return (source, builder) -> suggest(getStats(queryExecutor).stream().map(StatData::getKey).map(String::valueOf).map(s -> "\"" + s + "\""), builder);
     }
 
     @NotNull

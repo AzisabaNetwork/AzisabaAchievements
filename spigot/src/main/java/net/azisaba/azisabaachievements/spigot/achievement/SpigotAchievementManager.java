@@ -3,50 +3,63 @@ package net.azisaba.azisabaachievements.spigot.achievement;
 import it.unimi.dsi.fastutil.objects.Object2ObjectOpenHashMap;
 import net.azisaba.azisabaachievements.api.Key;
 import net.azisaba.azisabaachievements.api.achievement.AchievementData;
-import net.azisaba.azisabaachievements.api.achievement.AchievementFlags;
 import net.azisaba.azisabaachievements.api.achievement.AchievementManager;
-import net.azisaba.azisabaachievements.api.achievement.ProgressProvider;
+import net.azisaba.azisabaachievements.api.achievement.StatData;
+import net.azisaba.azisabaachievements.api.achievement.StatOperation;
+import net.azisaba.azisabaachievements.api.achievement.StatProvider;
+import net.azisaba.azisabaachievements.api.achievement.StatType;
 import net.azisaba.azisabaachievements.api.network.PacketSender;
 import net.azisaba.azisabaachievements.api.network.packet.PacketProxyCreateAchievement;
+import net.azisaba.azisabaachievements.api.network.packet.PacketProxyCreateStat;
 import net.azisaba.azisabaachievements.api.network.packet.PacketProxyFetchAchievement;
+import net.azisaba.azisabaachievements.api.network.packet.PacketProxyUnlockAchievements;
 import net.azisaba.azisabaachievements.api.scheduler.TaskScheduler;
 import net.azisaba.azisabaachievements.spigot.data.AchievementDataCache;
 import net.azisaba.azisabaachievements.spigot.data.TranslatedAchievement;
+import net.azisaba.azisabaachievements.spigot.network.ProxyRequests;
 import org.bukkit.Bukkit;
 import org.jetbrains.annotations.NotNull;
+import org.jetbrains.annotations.Nullable;
 
 import java.util.Collections;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.Callable;
 import java.util.concurrent.CompletableFuture;
-import java.util.function.Consumer;
 
 public class SpigotAchievementManager implements AchievementManager {
     public final Map<UUID, CompletableFuture<AchievementData>> achievementDataCallback = new Object2ObjectOpenHashMap<>();
     public final Map<UUID, CompletableFuture<Optional<AchievementData>>> optionalAchievementDataCallback = new Object2ObjectOpenHashMap<>();
     private final PacketSender packetSender;
+    private final ProxyRequests requests;
     private final AchievementDataCache cache;
     private final ProgressSynchronizer progressSynchronizer;
     private final TaskScheduler scheduler;
+    private final String serverId;
 
     public SpigotAchievementManager(
             @NotNull PacketSender packetSender,
+            @NotNull ProxyRequests requests,
             @NotNull AchievementDataCache cache,
             @NotNull ProgressSynchronizer progressSynchronizer,
-            @NotNull TaskScheduler scheduler
+            @NotNull TaskScheduler scheduler,
+            @NotNull String serverId
     ) {
         this.packetSender = packetSender;
+        this.requests = requests;
         this.cache = cache;
         this.progressSynchronizer = progressSynchronizer;
         this.scheduler = scheduler;
+        this.serverId = serverId;
     }
 
     @Override
-    public @NotNull CompletableFuture<@NotNull AchievementData> createAchievement(@NotNull Key key, long count, int point) {
-        PacketProxyCreateAchievement packet = new PacketProxyCreateAchievement(key, count, point);
+    public @NotNull CompletableFuture<@NotNull AchievementData> createAchievement(@NotNull Key key, @Nullable Key stat, long threshold, int point) {
+        PacketProxyCreateAchievement packet = new PacketProxyCreateAchievement(key, stat, threshold, point);
         CompletableFuture<AchievementData> future = new CompletableFuture<>();
         achievementDataCallback.put(packet.getSeq(), future);
         packetSender.sendPacket(packet);
@@ -63,63 +76,70 @@ public class SpigotAchievementManager implements AchievementManager {
     }
 
     @Override
-    public @NotNull CompletableFuture<Boolean> progressAchievement(@NotNull UUID uuid, @NotNull Key key, long count) {
-        if (count == 0L) {
-            return CompletableFuture.completedFuture(false);
-        }
-        return updateProgress(uuid, key, provider -> provider.addProgress(uuid, key, count));
+    public @NotNull CompletableFuture<@NotNull StatData> createStat(@NotNull Key key, @NotNull StatType type) {
+        PacketProxyCreateStat packet = new PacketProxyCreateStat(key, type);
+        return requests.<StatData>send(packet.getSeq(), packet).thenApply(stat -> {
+            cache.add(stat);
+            return stat;
+        });
     }
 
     @Override
-    public @NotNull CompletableFuture<Boolean> setAchievementProgress(@NotNull UUID uuid, @NotNull Key key, long count) {
-        if (count < 0L) {
-            return CompletableFuture.failedFuture(new IllegalArgumentException("count must not be negative"));
-        }
-        return updateProgress(uuid, key, provider -> provider.setProgress(uuid, key, count));
+    public @NotNull CompletableFuture<@NotNull Optional<StatData>> getStat(@NotNull Key key) {
+        return CompletableFuture.completedFuture(Optional.ofNullable(cache.getStats().get(key)));
     }
 
     /**
-     * Writes progress through the registered {@link ProgressProvider}, then syncs the cache and sends unlocks.
-     * @return true if the achievement went from not met to met by this update
+     * Writes the value through the registered {@link StatProvider}, then syncs the player, which unlocks achievements
+     * whose condition is met.
      */
-    private @NotNull CompletableFuture<Boolean> updateProgress(
-            @NotNull UUID uuid,
-            @NotNull Key key,
-            @NotNull Consumer<ProgressProvider> action
-    ) {
+    @Override
+    public @NotNull CompletableFuture<Void> updateStat(@NotNull UUID uuid, @NotNull Key stat, @NotNull StatOperation operation, long value) {
+        StatData data = cache.getStats().get(stat);
+        if (data == null) {
+            return CompletableFuture.failedFuture(new IllegalArgumentException("Stat does not exist: " + stat));
+        }
+        if (!operation.supports(data.getType())) {
+            return CompletableFuture.failedFuture(new IllegalArgumentException(
+                    operation.name().toLowerCase() + " is not supported for " + data.getType().name().toLowerCase() + " stats"));
+        }
+        StatProvider provider = Bukkit.getServicesManager().load(StatProvider.class);
+        if (provider == null) {
+            return CompletableFuture.failedFuture(new IllegalStateException("No StatProvider registered"));
+        }
+        return supplyAsync(() -> {
+            provider.updateStat(uuid, data, operation, value);
+            progressSynchronizer.sync(uuid);
+            return null;
+        });
+    }
+
+    @Override
+    public @NotNull CompletableFuture<Boolean> unlockAchievement(@NotNull UUID uuid, @NotNull Key key) {
         TranslatedAchievement achievement = cache.getAchievements().get(key);
         if (achievement == null) {
-            return CompletableFuture.failedFuture(new IllegalStateException("Achievement does not exist"));
+            return CompletableFuture.failedFuture(new IllegalArgumentException("Achievement does not exist: " + key));
         }
-        AchievementData data = achievement.getData();
-        if (data.getFlags().contains(AchievementFlags.CATEGORY) || data.getFlags().contains(AchievementFlags.UNOBTAINABLE)) {
-            return CompletableFuture.failedFuture(new IllegalStateException("Achievement is unobtainable"));
+        if (!achievement.getData().isObtainable()) {
+            return CompletableFuture.failedFuture(new IllegalArgumentException("Achievement is not obtainable: " + key));
         }
-        ProgressProvider provider = Bukkit.getServicesManager().load(ProgressProvider.class);
-        if (provider == null) {
-            return CompletableFuture.failedFuture(new IllegalStateException("No ProgressProvider registered"));
-        }
-        CompletableFuture<Boolean> future = new CompletableFuture<>();
+        PacketProxyUnlockAchievements packet = new PacketProxyUnlockAchievements(uuid, serverId, Collections.singleton(key));
+        return requests.<List<Key>>send(packet.getSeq(), packet).thenApply(unlocked -> {
+            unlocked.forEach(k -> cache.addUnlocked(uuid, k));
+            return unlocked.contains(key);
+        });
+    }
+
+    private <T> @NotNull CompletableFuture<T> supplyAsync(@NotNull Callable<T> callable) {
+        CompletableFuture<T> future = new CompletableFuture<>();
         scheduler.builder(() -> {
             try {
-                long before = getProgress(provider, uuid, key);
-                action.accept(provider);
-                long after = getProgress(provider, uuid, key);
-                progressSynchronizer.sync(uuid);
-                future.complete(before < data.getCount() && after >= data.getCount());
+                future.complete(callable.call());
             } catch (Throwable t) {
                 future.completeExceptionally(t);
             }
         }).async().schedule();
         return future;
-    }
-
-    private static long getProgress(@NotNull ProgressProvider provider, @NotNull UUID uuid, @NotNull Key key) {
-        Map<Key, Long> progress = provider.getProgress(uuid);
-        if (progress == null) {
-            return 0L;
-        }
-        return progress.getOrDefault(key, 0L);
     }
 
     @Override

@@ -1,13 +1,15 @@
 package net.azisaba.azisabaachievements.velocity.reward;
 
+import net.azisaba.azisabaachievements.api.AzisabaAchievementsProvider;
 import net.azisaba.azisabaachievements.api.Key;
 import net.azisaba.azisabaachievements.api.achievement.AchievementData;
-import net.azisaba.azisabaachievements.api.achievement.AchievementFlags;
-import net.azisaba.azisabaachievements.api.achievement.AchievementHideFlags;
+import net.azisaba.azisabaachievements.api.network.packet.PacketCommonAchievementUnlocked;
+import net.azisaba.azisabaachievements.api.network.packet.PacketServerRewardAvailable;
 import net.azisaba.azisabaachievements.api.reward.RewardDelivery;
-import net.azisaba.azisabaachievements.api.util.MagicConstantBitField;
+import net.azisaba.azisabaachievements.common.sql.DataProvider;
 import net.azisaba.azisabaachievements.common.sql.DatabaseManager;
 import org.jetbrains.annotations.NotNull;
+import org.jetbrains.annotations.Nullable;
 
 import java.sql.Connection;
 import java.sql.PreparedStatement;
@@ -22,7 +24,6 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
-import java.util.function.LongUnaryOperator;
 
 public final class RewardService {
     public static final String ORIGIN_TARGET = "@origin";
@@ -33,7 +34,12 @@ public final class RewardService {
         this.databaseManager = databaseManager;
     }
 
-    public @NotNull List<ProgressResult> unlock(
+    /**
+     * Records the achievements as unlocked and creates their reward deliveries in one transaction. Missing,
+     * category, unobtainable, and already unlocked achievements are skipped.
+     * @return the newly unlocked achievements
+     */
+    public @NotNull List<UnlockResult> unlock(
             @NotNull UUID playerId,
             @NotNull Collection<Key> keys,
             @NotNull String originServerId
@@ -44,23 +50,17 @@ public final class RewardService {
         return databaseManager.use(connection -> {
             connection.setAutoCommit(false);
             try {
-                List<ProgressResult> results = new ArrayList<>();
+                List<UnlockResult> results = new ArrayList<>();
                 for (Key key : keys) {
                     AchievementData achievement = getAchievementForUpdate(connection, key);
-                    if (achievement == null) {
+                    if (achievement == null || !achievement.isObtainable()) {
                         continue;
                     }
-                    if (achievement.getFlags().contains(AchievementFlags.CATEGORY)
-                            || achievement.getFlags().contains(AchievementFlags.UNOBTAINABLE)) {
+                    if (!insertUnlock(connection, playerId, achievement.getId())) {
                         continue;
                     }
-                    long currentCount = getUnlockCountForUpdate(connection, playerId, achievement.getId());
-                    if (currentCount >= achievement.getCount()) {
-                        continue;
-                    }
-                    saveProgress(connection, playerId, achievement.getId(), achievement.getCount());
                     Set<String> notifiedServers = createDeliveries(connection, playerId, achievement, originServerId);
-                    results.add(new ProgressResult(achievement, true, notifiedServers));
+                    results.add(new UnlockResult(achievement, notifiedServers));
                 }
                 connection.commit();
                 return results;
@@ -74,93 +74,35 @@ public final class RewardService {
     }
 
     /**
-     * Updates the progress stored in {@code player_achievements}. Used by the built-in progress provider only.
-     * The stored count is clamped to {@code [0, required count]}, and rewards are created in the same transaction when
-     * the update crosses the required count, so a later {@link #unlock} for the same key is a no-op.
+     * Broadcasts the unlocks to servers and tells the target servers that rewards are available.
      */
-    public @NotNull ProgressResult updateProgress(
-            @NotNull UUID playerId,
-            @NotNull Key key,
-            @NotNull LongUnaryOperator update,
-            @NotNull String originServerId
-    ) throws SQLException {
-        return databaseManager.use(connection -> {
-            connection.setAutoCommit(false);
-            try {
-                AchievementData achievement = getAchievementForUpdate(connection, key);
-                if (achievement == null) {
-                    throw new IllegalStateException("Achievement does not exist");
-                }
-                if (achievement.getFlags().contains(AchievementFlags.CATEGORY)
-                        || achievement.getFlags().contains(AchievementFlags.UNOBTAINABLE)) {
-                    throw new IllegalStateException("Achievement is unobtainable");
-                }
-                long currentCount = getUnlockCountForUpdate(connection, playerId, achievement.getId());
-                long newCount = Math.max(0L, Math.min(achievement.getCount(), update.applyAsLong(currentCount)));
-                saveProgress(connection, playerId, achievement.getId(), newCount);
-                boolean unlocked = currentCount < achievement.getCount() && newCount >= achievement.getCount();
-                Set<String> notifiedServers = unlocked
-                        ? createDeliveries(connection, playerId, achievement, originServerId)
-                        : Collections.emptySet();
-                connection.commit();
-                return new ProgressResult(achievement, unlocked, notifiedServers);
-            } catch (SQLException | RuntimeException throwable) {
-                connection.rollback();
-                throw throwable;
-            } finally {
-                connection.setAutoCommit(true);
+    public static void notifyUnlocked(@NotNull UUID playerId, @NotNull List<UnlockResult> results) {
+        for (UnlockResult result : results) {
+            AzisabaAchievementsProvider.get().getPacketSender().sendPacket(
+                    new PacketCommonAchievementUnlocked(playerId, result.getAchievement()));
+            for (String serverId : result.getNotifiedServers()) {
+                AzisabaAchievementsProvider.get().getPacketSender().sendPacket(
+                        new PacketServerRewardAvailable(playerId, serverId));
             }
-        });
+        }
     }
 
-    private AchievementData getAchievementForUpdate(@NotNull Connection connection, @NotNull Key key) throws SQLException {
+    private @Nullable AchievementData getAchievementForUpdate(@NotNull Connection connection, @NotNull Key key) throws SQLException {
         try (PreparedStatement statement = connection.prepareStatement(
-                "SELECT `id`, `key`, `count`, `point`, `hidden`, `flags` FROM `achievements` WHERE `key` = ? FOR UPDATE")) {
+                DataProvider.ACHIEVEMENT_SELECT + " WHERE a.`key` = ? FOR UPDATE")) {
             statement.setString(1, key.toString());
             try (ResultSet rs = statement.executeQuery()) {
-                if (!rs.next()) {
-                    return null;
-                }
-                return new AchievementData(
-                        rs.getLong("id"),
-                        Key.key(rs.getString("key")),
-                        rs.getLong("count"),
-                        rs.getInt("point"),
-                        AchievementHideFlags.values()[rs.getInt("hidden")],
-                        MagicConstantBitField.of(AchievementFlags.class, rs.getInt("flags"))
-                );
+                return rs.next() ? DataProvider.readAchievement(rs) : null;
             }
         }
     }
 
-    private long getUnlockCountForUpdate(
-            @NotNull Connection connection,
-            @NotNull UUID playerId,
-            long achievementId
-    ) throws SQLException {
+    private boolean insertUnlock(@NotNull Connection connection, @NotNull UUID playerId, long achievementId) throws SQLException {
         try (PreparedStatement statement = connection.prepareStatement(
-                "SELECT `count` FROM `player_achievements` WHERE `player_id` = ? AND `achievement_id` = ? FOR UPDATE")) {
+                "INSERT IGNORE INTO `player_unlocks` (`player_id`, `achievement_id`) VALUES (?, ?)")) {
             statement.setString(1, playerId.toString());
             statement.setLong(2, achievementId);
-            try (ResultSet rs = statement.executeQuery()) {
-                return rs.next() ? rs.getLong("count") : 0L;
-            }
-        }
-    }
-
-    private void saveProgress(
-            @NotNull Connection connection,
-            @NotNull UUID playerId,
-            long achievementId,
-            long count
-    ) throws SQLException {
-        try (PreparedStatement statement = connection.prepareStatement(
-                "INSERT INTO `player_achievements` (`player_id`, `achievement_id`, `count`) VALUES (?, ?, ?) " +
-                        "ON DUPLICATE KEY UPDATE `count` = VALUES(`count`)")) {
-            statement.setString(1, playerId.toString());
-            statement.setLong(2, achievementId);
-            statement.setLong(3, count);
-            statement.executeUpdate();
+            return statement.executeUpdate() > 0;
         }
     }
 
@@ -441,27 +383,17 @@ public final class RewardService {
         }
     }
 
-    public static final class ProgressResult {
+    public static final class UnlockResult {
         private final AchievementData achievement;
-        private final boolean unlocked;
         private final Set<String> notifiedServers;
 
-        public ProgressResult(
-                @NotNull AchievementData achievement,
-                boolean unlocked,
-                @NotNull Set<String> notifiedServers
-        ) {
+        public UnlockResult(@NotNull AchievementData achievement, @NotNull Set<String> notifiedServers) {
             this.achievement = achievement;
-            this.unlocked = unlocked;
             this.notifiedServers = notifiedServers;
         }
 
         public @NotNull AchievementData getAchievement() {
             return achievement;
-        }
-
-        public boolean isUnlocked() {
-            return unlocked;
         }
 
         public @NotNull Set<String> getNotifiedServers() {

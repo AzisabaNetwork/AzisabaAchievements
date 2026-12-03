@@ -7,7 +7,8 @@ import org.jetbrains.annotations.NotNull;
 import java.util.UUID;
 
 /**
- * Fire this after an external {@code ProgressProvider} updates a player's progress.
+ * Fire this after an external {@code StatProvider} updates the stats of a player, so unlocks and the GUI are refreshed
+ * without a rejoin.
  */
 public final class ProgressUpdatedEvent extends AbstractEvent {
     private static final HandlerList HANDLER_LIST = new HandlerList();

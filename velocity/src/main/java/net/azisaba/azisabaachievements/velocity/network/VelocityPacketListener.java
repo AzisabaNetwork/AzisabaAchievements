@@ -3,32 +3,32 @@ package net.azisaba.azisabaachievements.velocity.network;
 import net.azisaba.azisabaachievements.api.AzisabaAchievementsProvider;
 import net.azisaba.azisabaachievements.api.Key;
 import net.azisaba.azisabaachievements.api.achievement.AchievementData;
-import net.azisaba.azisabaachievements.api.achievement.PlayerAchievementData;
+import net.azisaba.azisabaachievements.api.achievement.PlayerProgress;
+import net.azisaba.azisabaachievements.api.achievement.StatData;
 import net.azisaba.azisabaachievements.api.network.ProxyPacketListener;
-import net.azisaba.azisabaachievements.api.network.packet.PacketCommonAchievementUnlocked;
 import net.azisaba.azisabaachievements.api.network.packet.PacketCommonProxyLeaderChanged;
 import net.azisaba.azisabaachievements.api.network.packet.PacketCommonProxyLeaderLeave;
 import net.azisaba.azisabaachievements.api.network.packet.PacketProxyAddAchievementTranslation;
 import net.azisaba.azisabaachievements.api.network.packet.PacketProxyClaimRewards;
 import net.azisaba.azisabaachievements.api.network.packet.PacketProxyCompleteRewardDelivery;
 import net.azisaba.azisabaachievements.api.network.packet.PacketProxyCreateAchievement;
+import net.azisaba.azisabaachievements.api.network.packet.PacketProxyCreateStat;
 import net.azisaba.azisabaachievements.api.network.packet.PacketProxyFetchAchievement;
-import net.azisaba.azisabaachievements.api.network.packet.PacketProxyProgressAchievement;
 import net.azisaba.azisabaachievements.api.network.packet.PacketProxyRequestData;
 import net.azisaba.azisabaachievements.api.network.packet.PacketProxyRequestPlayerData;
-import net.azisaba.azisabaachievements.api.network.packet.PacketProxyRequestProgress;
-import net.azisaba.azisabaachievements.api.network.packet.PacketProxySetAchievementProgress;
 import net.azisaba.azisabaachievements.api.network.packet.PacketProxyUnlockAchievements;
+import net.azisaba.azisabaachievements.api.network.packet.PacketProxyUpdateStat;
 import net.azisaba.azisabaachievements.api.network.packet.PacketServerAddAchievementTranslation;
 import net.azisaba.azisabaachievements.api.network.packet.PacketServerCreateAchievementCallback;
+import net.azisaba.azisabaachievements.api.network.packet.PacketServerCreateStatCallback;
 import net.azisaba.azisabaachievements.api.network.packet.PacketServerFetchAchievementCallback;
 import net.azisaba.azisabaachievements.api.network.packet.PacketServerPlayerData;
-import net.azisaba.azisabaachievements.api.network.packet.PacketServerProgressAchievementCallback;
-import net.azisaba.azisabaachievements.api.network.packet.PacketServerProgressResult;
-import net.azisaba.azisabaachievements.api.network.packet.PacketServerRewardAvailable;
 import net.azisaba.azisabaachievements.api.network.packet.PacketServerRewardDeliveries;
+import net.azisaba.azisabaachievements.api.network.packet.PacketServerUnlockAchievementsCallback;
+import net.azisaba.azisabaachievements.api.network.packet.PacketServerUpdateStatCallback;
 import net.azisaba.azisabaachievements.api.util.Either;
 import net.azisaba.azisabaachievements.common.sql.DataProvider;
+import net.azisaba.azisabaachievements.common.sql.ProgressStore;
 import net.azisaba.azisabaachievements.velocity.achievement.VelocityAchievementManager;
 import net.azisaba.azisabaachievements.velocity.plugin.VelocityPlugin;
 import net.azisaba.azisabaachievements.velocity.reward.RewardService;
@@ -36,12 +36,9 @@ import org.jetbrains.annotations.NotNull;
 
 import java.sql.ResultSet;
 import java.sql.SQLException;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
-import java.util.Set;
-import java.util.UUID;
-import java.util.function.LongUnaryOperator;
+import java.util.stream.Collectors;
 
 public class VelocityPacketListener implements ProxyPacketListener {
     private final VelocityPlugin plugin;
@@ -79,15 +76,18 @@ public class VelocityPacketListener implements ProxyPacketListener {
         }
         AzisabaAchievementsProvider.get()
                 .getAchievementManager()
-                .createAchievement(packet.getKey(), packet.getCount(), packet.getPoint())
+                .createAchievement(packet.getKey(), packet.getStat(), packet.getThreshold(), packet.getPoint())
                 .whenComplete((data, throwable) -> {
                     Either<String, AchievementData> either;
                     if (throwable != null) {
-                        either = Either.left(throwable.getMessage());
+                        either = Either.left(errorMessage(throwable));
                     } else {
                         either = Either.right(data);
                     }
                     AzisabaAchievementsProvider.get().getPacketSender().sendPacket(new PacketServerCreateAchievementCallback(packet.getSeq(), either));
+                    if (throwable == null) {
+                        VelocityAchievementManager.sendServerData(plugin.getDatabaseManager());
+                    }
                 });
     }
 
@@ -102,7 +102,7 @@ public class VelocityPacketListener implements ProxyPacketListener {
                 .whenComplete((data, throwable) -> {
                     Either<String, Optional<AchievementData>> either;
                     if (throwable != null) {
-                        either = Either.left(throwable.getMessage());
+                        either = Either.left(errorMessage(throwable));
                     } else {
                         either = Either.right(data);
                     }
@@ -111,71 +111,58 @@ public class VelocityPacketListener implements ProxyPacketListener {
     }
 
     @Override
-    public void handle(@NotNull PacketProxyProgressAchievement packet) {
+    public void handle(@NotNull PacketProxyCreateStat packet) {
         if (!plugin.getRedisConnectionLeader().isLeader()) {
             return;
         }
-        long count = packet.getCount();
-        updateProgress(packet.getSeq(), packet.getUniqueId(), packet.getKey(), current -> current + count, packet.getOriginServerId());
+        AzisabaAchievementsProvider.get()
+                .getAchievementManager()
+                .createStat(packet.getKey(), packet.getType())
+                .whenComplete((data, throwable) -> {
+                    Either<String, StatData> either = throwable != null ? Either.left(errorMessage(throwable)) : Either.right(data);
+                    AzisabaAchievementsProvider.get().getPacketSender().sendPacket(new PacketServerCreateStatCallback(packet.getSeq(), either));
+                    if (throwable == null) {
+                        VelocityAchievementManager.sendServerData(plugin.getDatabaseManager());
+                    }
+                });
     }
 
     @Override
-    public void handle(@NotNull PacketProxySetAchievementProgress packet) {
+    public void handle(@NotNull PacketProxyUpdateStat packet) {
         if (!plugin.getRedisConnectionLeader().isLeader()) {
             return;
         }
-        long count = packet.getCount();
-        updateProgress(packet.getSeq(), packet.getUniqueId(), packet.getKey(), current -> count, packet.getOriginServerId());
-    }
-
-    private void updateProgress(
-            @NotNull UUID seq,
-            @NotNull UUID playerId,
-            @NotNull Key key,
-            @NotNull LongUnaryOperator update,
-            @NotNull String originServerId
-    ) {
         AzisabaAchievementsProvider.get().getScheduler().builder(() -> {
+            Either<String, Optional<Long>> result;
             try {
-                RewardService.ProgressResult result =
-                        plugin.getRewardService().updateProgress(playerId, key, update, originServerId);
-                AzisabaAchievementsProvider.get().getPacketSender().sendPacket(
-                        new PacketServerProgressAchievementCallback(seq, Either.right(result.isUnlocked())));
-                if (result.isUnlocked()) {
-                    AzisabaAchievementsProvider.get().getPacketSender().sendPacket(
-                            new PacketCommonAchievementUnlocked(playerId, result.getAchievement()));
-                    for (String serverId : result.getNotifiedServers()) {
-                        AzisabaAchievementsProvider.get().getPacketSender().sendPacket(
-                                new PacketServerRewardAvailable(playerId, serverId));
-                    }
-                }
+                result = Either.right(Optional.ofNullable(ProgressStore.updateStat(
+                        plugin.getDatabaseManager(),
+                        packet.getPlayerId(),
+                        packet.getStat(),
+                        packet.getOperation(),
+                        packet.getValue())));
             } catch (Throwable throwable) {
-                String message = throwable.getMessage() == null
-                        ? throwable.getClass().getSimpleName()
-                        : throwable.getMessage();
-                AzisabaAchievementsProvider.get().getPacketSender().sendPacket(
-                        new PacketServerProgressAchievementCallback(seq, Either.left(message)));
+                result = Either.left(errorMessage(throwable));
             }
+            AzisabaAchievementsProvider.get().getPacketSender().sendPacket(
+                    new PacketServerUpdateStatCallback(packet.getSeq(), result));
         }).async().schedule();
     }
 
     @Override
-    public void handle(@NotNull PacketProxyRequestProgress packet) {
+    public void handle(@NotNull PacketProxyRequestPlayerData packet) {
         if (!plugin.getRedisConnectionLeader().isLeader()) {
             return;
         }
         AzisabaAchievementsProvider.get().getScheduler().builder(() -> {
-            Either<String, List<PlayerAchievementData>> result;
+            Either<String, PlayerProgress> result;
             try {
-                result = Either.right(new ArrayList<>(
-                        DataProvider.getPlayerAchievements(plugin.getDatabaseManager(), packet.getPlayerId())));
+                result = Either.right(DataProvider.getPlayerProgress(plugin.getDatabaseManager(), packet.getPlayerId()));
             } catch (Throwable throwable) {
-                result = Either.left(throwable.getMessage() == null
-                        ? throwable.getClass().getSimpleName()
-                        : throwable.getMessage());
+                result = Either.left(errorMessage(throwable));
             }
             AzisabaAchievementsProvider.get().getPacketSender().sendPacket(
-                    new PacketServerProgressResult(packet.getSeq(), result));
+                    new PacketServerPlayerData(packet.getSeq(), result));
         }).async().schedule();
     }
 
@@ -184,26 +171,23 @@ public class VelocityPacketListener implements ProxyPacketListener {
         if (!plugin.getRedisConnectionLeader().isLeader()) {
             return;
         }
-        if (packet.getKeys().isEmpty()) {
-            return;
-        }
         AzisabaAchievementsProvider.get().getScheduler().builder(() -> {
+            Either<String, List<Key>> result;
             try {
-                for (RewardService.ProgressResult result : plugin.getRewardService().unlock(
+                List<RewardService.UnlockResult> unlocked = plugin.getRewardService().unlock(
                         packet.getPlayerId(),
                         packet.getKeys(),
-                        packet.getOriginServerId()
-                )) {
-                    AzisabaAchievementsProvider.get().getPacketSender().sendPacket(
-                            new PacketCommonAchievementUnlocked(packet.getPlayerId(), result.getAchievement()));
-                    for (String serverId : result.getNotifiedServers()) {
-                        AzisabaAchievementsProvider.get().getPacketSender().sendPacket(
-                                new PacketServerRewardAvailable(packet.getPlayerId(), serverId));
-                    }
-                }
-            } catch (Exception e) {
-                plugin.getLogger().error("Failed to unlock achievements", e);
+                        packet.getOriginServerId());
+                result = Either.right(unlocked.stream()
+                        .map(r -> r.getAchievement().getKey())
+                        .collect(Collectors.toList()));
+                RewardService.notifyUnlocked(packet.getPlayerId(), unlocked);
+            } catch (Throwable throwable) {
+                plugin.getLogger().error("Failed to unlock achievements", throwable);
+                result = Either.left(errorMessage(throwable));
             }
+            AzisabaAchievementsProvider.get().getPacketSender().sendPacket(
+                    new PacketServerUnlockAchievementsCallback(packet.getSeq(), result));
         }).async().schedule();
     }
 
@@ -275,17 +259,11 @@ public class VelocityPacketListener implements ProxyPacketListener {
         }
     }
 
-    @Override
-    public void handle(@NotNull PacketProxyRequestPlayerData packet) {
-        if (!plugin.getRedisConnectionLeader().isLeader()) {
-            return;
+    private static @NotNull String errorMessage(@NotNull Throwable throwable) {
+        Throwable cause = throwable;
+        while (cause instanceof java.util.concurrent.CompletionException && cause.getCause() != null) {
+            cause = cause.getCause();
         }
-        AzisabaAchievementsProvider.get()
-                .getScheduler()
-                .builder(() -> {
-                    int playerCount = DataProvider.getPlayerCount(plugin.getDatabaseManager());
-                    Set<PlayerAchievementData> achievements = DataProvider.getPlayerAchievements(plugin.getDatabaseManager(), packet.getPlayerId());
-                    AzisabaAchievementsProvider.get().getPacketSender().sendPacket(new PacketServerPlayerData(playerCount, achievements));
-                }).async().schedule();
+        return cause.getMessage() == null ? cause.getClass().getSimpleName() : cause.getMessage();
     }
 }

@@ -5,6 +5,7 @@ import net.azisaba.azisabaachievements.api.achievement.AchievementData;
 import net.azisaba.azisabaachievements.api.achievement.AchievementFlags;
 import net.azisaba.azisabaachievements.api.achievement.AchievementHideFlags;
 import net.azisaba.azisabaachievements.api.achievement.AchievementTranslationData;
+import net.azisaba.azisabaachievements.api.achievement.StatType;
 import net.azisaba.azisabaachievements.spigot.data.AchievementDataCache;
 import net.azisaba.azisabaachievements.spigot.data.TranslatedAchievement;
 import net.azisaba.azisabaachievements.spigot.event.AchievementListScreenClickEvent;
@@ -37,24 +38,24 @@ import java.util.stream.Collectors;
 public class AchievementListScreen extends Screen {
     private final Player player;
     private final List<TranslatedAchievement> achievements;
-    private final Map<Key, Long> progress;
+    private final ProgressView view;
     private final List<TranslatedAchievement> filteredAchievements;
     private final Map<Integer, Consumer<InventoryClickEvent>> eventHandlers = new HashMap<>();
     private final Map<Integer, TranslatedAchievement> slotAchievements = new HashMap<>();
     private int page = 1;
 
-    public AchievementListScreen(@Nullable Inventory parent, @NotNull Player player, @NotNull List<TranslatedAchievement> achievements, @NotNull Map<Key, Long> progress, @NotNull String title) {
+    public AchievementListScreen(@Nullable Inventory parent, @NotNull Player player, @NotNull List<TranslatedAchievement> achievements, @NotNull ProgressView view, @NotNull String title) {
         super(parent, 54, title);
         this.player = player;
         this.achievements = achievements;
-        this.progress = progress;
+        this.view = view;
         Key parentKey = findParent();
         if (parentKey == null) {
             filteredAchievements = Collections.emptyList();
         } else {
             filteredAchievements = achievements.stream()
                     .filter(data -> data.getData().getKey().parent().equals(parentKey))
-                    .sorted((a, b) -> AchievementsMainScreen.compareAchievementData(progress, a.getData(), b.getData()))
+                    .sorted((a, b) -> AchievementsMainScreen.compareAchievementData(view, a.getData(), b.getData()))
                     .collect(Collectors.toList());
         }
         refresh();
@@ -94,27 +95,28 @@ public class AchievementListScreen extends Screen {
         int end = Math.min(start + 45, filteredAchievements.size());
         for (int i = start; i < end; i++) {
             TranslatedAchievement achievement = filteredAchievements.get(i);
-            long current = progress.getOrDefault(achievement.getData().getKey(), 0L);
+            AchievementData data = achievement.getData();
+            boolean unlocked = view.isUnlocked(data);
             Material type;
             if (achievement.getData().getFlags().contains(AchievementFlags.CATEGORY)) {
                 type = Material.CHEST;
                 List<TranslatedAchievement> children =
                         achievements
                                 .stream()
-                                .filter(data -> data.getData().getKey().toString().startsWith(achievement.getData().getKey().toString() + '/'))
-                                .sorted((a, b) -> AchievementsMainScreen.compareAchievementData(progress, a.getData(), b.getData()))
+                                .filter(child -> child.getData().getKey().toString().startsWith(achievement.getData().getKey().toString() + '/'))
+                                .sorted((a, b) -> AchievementsMainScreen.compareAchievementData(view, a.getData(), b.getData()))
                                 .collect(Collectors.toList());
                 eventHandlers.put(i - start, e -> {
                     AchievementTranslationData translationData = achievement.getTranslationForLocale(player.getLocale());
                     String title = translationData == null ? "?" : translationData.getName();
-                    player.openInventory(new AchievementListScreen(inventory, player, children, progress, title).getInventory());
+                    player.openInventory(new AchievementListScreen(inventory, player, children, view, title).getInventory());
                 });
-            } else if (current == 0) {
-                type = Material.BONE;
-            } else if (current >= achievement.getData().getCount()) {
+            } else if (unlocked) {
                 type = Material.DIAMOND;
-            } else {
+            } else if (view.hasProgress(data)) {
                 type = Material.GOLD_INGOT;
+            } else {
+                type = Material.BONE;
             }
             ItemStack item = new ItemStack(type);
             item.setAmount(Math.max(1, Math.min(64, achievement.getData().getPoint())));
@@ -122,7 +124,7 @@ public class AchievementListScreen extends Screen {
             AchievementTranslationData translationData = achievement.getTranslationForLocale(player.getLocale());
             List<String> lore;
             ChatColor color;
-            if (current >= achievement.getData().getCount()) {
+            if (unlocked) {
                 color = ChatColor.GREEN;
             } else {
                 color = ChatColor.RED;
@@ -149,17 +151,17 @@ public class AchievementListScreen extends Screen {
                                 .getChildren()
                                 .join()
                                 .stream()
-                                .filter(data -> !data.getFlags().contains(AchievementFlags.CATEGORY))
+                                .filter(child -> !child.getFlags().contains(AchievementFlags.CATEGORY))
                                 .collect(Collectors.toSet());
-                Set<AchievementData> unlocked = children.stream().filter(c -> progress.getOrDefault(c.getKey(), 0L) >= c.getCount()).collect(Collectors.toSet());
+                Set<AchievementData> unlockedChildren = children.stream().filter(view::isUnlocked).collect(Collectors.toSet());
                 long allPoints = children.stream().mapToLong(AchievementData::getPoint).sum();
-                long unlockedPoints = unlocked.stream().mapToLong(AchievementData::getPoint).sum();
+                long unlockedPoints = unlockedChildren.stream().mapToLong(AchievementData::getPoint).sum();
                 double unlockedPointsPercentage = (double) unlockedPoints / allPoints * 100;
-                double unlockedPercentage = (double) unlocked.size() / children.size() * 100;
+                double unlockedPercentage = (double) unlockedChildren.size() / children.size() * 100;
                 lore.add(SMessages.getFormattedMessage(player, "gui.achievementListScreen.category.points",
                         unlockedPoints, allPoints, unlockedPointsPercentage));
                 lore.add(SMessages.getFormattedMessage(player, "gui.achievementListScreen.category.unlocked",
-                        unlocked.size(), children.size(), unlockedPercentage));
+                        unlockedChildren.size(), children.size(), unlockedPercentage));
             } else {
                 AchievementDataCache cache = SpigotPlugin.getPlugin(SpigotPlugin.class).getAchievementDataCache();
                 double unlockedPercentage = (double) achievement.getUnlockedPlayers() / cache.getPlayerCount() * 100;
@@ -168,17 +170,14 @@ public class AchievementListScreen extends Screen {
                 lore.add("");
                 lore.add(SMessages.getFormattedMessage(player, "gui.achievementListScreen.entry.points",
                         achievement.getData().getPoint()));
-                if (achievement.getData().getCount() > 1) {
-                    lore.add(SMessages.getFormattedMessage(player, "gui.achievementListScreen.entry.progress",
-                            color, current, achievement.getData().getCount()));
-                }
+                addProgressLore(lore, data, color);
             }
             if (achievement.getData().getHidden() != AchievementHideFlags.NEVER) {
                 lore.add(SMessages.getFormattedMessage(player, "gui.achievementListScreen.hidden"));
             }
             if (!achievement.getData().getFlags().contains(AchievementFlags.CATEGORY)) {
                 lore.add("");
-                if (current >= achievement.getData().getCount()) {
+                if (unlocked) {
                     lore.add(SMessages.getFormattedMessage(player, "gui.achievementListScreen.unlocked"));
                 } else {
                     lore.add(SMessages.getFormattedMessage(player, "gui.achievementListScreen.locked"));
@@ -197,6 +196,29 @@ public class AchievementListScreen extends Screen {
         if (hasNextPage()) {
             ItemStack item = new ItemStack(Material.ARROW);
             setItem(53, item);
+        }
+    }
+
+    private void addProgressLore(@NotNull List<String> lore, @NotNull AchievementData data, @NotNull ChatColor color) {
+        StatType statType = view.getStatType(data);
+        if (statType == null) {
+            return;
+        }
+        Long value = view.getValue(data);
+        switch (statType) {
+            case COUNTER:
+            case MAX:
+                if (data.getThreshold() > 1) {
+                    lore.add(SMessages.getFormattedMessage(player, "gui.achievementListScreen.entry.progress",
+                            color, value == null ? 0L : value, data.getThreshold()));
+                }
+                break;
+            case MIN:
+                lore.add(SMessages.getFormattedMessage(player, "gui.achievementListScreen.entry.best",
+                        color, value == null ? "-" : String.format("%,d", value), data.getThreshold()));
+                break;
+            default:
+                break;
         }
     }
 

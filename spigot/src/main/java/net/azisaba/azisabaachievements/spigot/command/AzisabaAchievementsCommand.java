@@ -1,7 +1,9 @@
 package net.azisaba.azisabaachievements.spigot.command;
 
 import net.azisaba.azisabaachievements.api.AzisabaAchievementsProvider;
+import net.azisaba.azisabaachievements.api.achievement.PlayerProgress;
 import net.azisaba.azisabaachievements.spigot.gui.AchievementsMainScreen;
+import net.azisaba.azisabaachievements.spigot.gui.ProgressView;
 import net.azisaba.azisabaachievements.spigot.plugin.SpigotPlugin;
 import org.bukkit.ChatColor;
 import org.bukkit.command.CommandSender;
@@ -31,7 +33,14 @@ public class AzisabaAchievementsCommand implements TabExecutor {
             }
             Player player = (Player) sender;
             AzisabaAchievementsProvider.get().getScheduler().builder(() -> {
-                plugin.getProgressSynchronizer().sync(player.getUniqueId());
+                PlayerProgress progress;
+                try {
+                    progress = plugin.getProgressSynchronizer().sync(player.getUniqueId());
+                } catch (RuntimeException e) {
+                    plugin.getLogger().warning("Failed to sync achievements of " + player.getName() + ": " + e.getMessage());
+                    progress = plugin.getAchievementDataCache().getPlayerProgress(player.getUniqueId());
+                }
+                ProgressView view = new ProgressView(progress, plugin.getAchievementDataCache().getStats());
                 AzisabaAchievementsProvider.get().getScheduler().builder(() -> {
                     if (!player.isOnline()) {
                         return;
@@ -39,7 +48,7 @@ public class AzisabaAchievementsCommand implements TabExecutor {
                     player.openInventory(new AchievementsMainScreen(
                             player,
                             plugin.getAchievementDataCache().getAchievementsAsList(),
-                            plugin.getAchievementDataCache().getPlayerAchievements(player.getUniqueId())
+                            view
                     ).getInventory());
                 }).sync().schedule();
             }).async().schedule();

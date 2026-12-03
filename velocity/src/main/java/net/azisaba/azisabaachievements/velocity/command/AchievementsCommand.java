@@ -10,24 +10,39 @@ import net.azisaba.azisabaachievements.api.Key;
 import net.azisaba.azisabaachievements.api.achievement.AchievementData;
 import net.azisaba.azisabaachievements.api.achievement.AchievementFlags;
 import net.azisaba.azisabaachievements.api.achievement.AchievementHideFlags;
+import net.azisaba.azisabaachievements.api.achievement.PlayerProgress;
+import net.azisaba.azisabaachievements.api.achievement.StatData;
+import net.azisaba.azisabaachievements.api.achievement.StatType;
+import net.azisaba.azisabaachievements.api.network.packet.PacketServerPlayerUpdated;
 import net.azisaba.azisabaachievements.api.util.MagicConstantBitField;
+import net.azisaba.azisabaachievements.common.data.PlayerData;
 import net.azisaba.azisabaachievements.common.sql.DataProvider;
-import net.azisaba.azisabaachievements.common.util.QueryExecutor;
+import net.azisaba.azisabaachievements.common.sql.DatabaseManager;
+import net.azisaba.azisabaachievements.common.sql.ProgressStore;
 import net.azisaba.azisabaachievements.velocity.achievement.VelocityAchievementManager;
 import net.azisaba.azisabaachievements.velocity.reward.RewardService;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.format.NamedTextColor;
 import org.jetbrains.annotations.NotNull;
 
+import org.jetbrains.annotations.Nullable;
+
 import java.sql.SQLException;
 import java.util.Arrays;
+import java.util.Comparator;
+import java.util.List;
 import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
+import java.util.concurrent.CompletionException;
+import java.util.stream.Collectors;
 
 public class AchievementsCommand extends AbstractCommand {
-    private final QueryExecutor queryExecutor;
+    private final DatabaseManager queryExecutor;
     private final RewardService rewardService;
 
-    public AchievementsCommand(@NotNull QueryExecutor queryExecutor, @NotNull RewardService rewardService) {
+    public AchievementsCommand(@NotNull DatabaseManager queryExecutor, @NotNull RewardService rewardService) {
         this.queryExecutor = queryExecutor;
         this.rewardService = rewardService;
     }
@@ -42,7 +57,26 @@ public class AchievementsCommand extends AbstractCommand {
                                 .then(literal("delete")
                                         .executes(ctx -> deleteAchievement(ctx.getSource(), ExtraArgType.getKey(ctx, "key")))
                                 )
+                                .then(literal("info")
+                                        .executes(ctx -> showAchievementInfo(ctx.getSource(), ExtraArgType.getKey(ctx, "key")))
+                                )
                                 .then(literal("set")
+                                        .then(literal("stat")
+                                                .then(literal("none")
+                                                        .executes(ctx -> setAchievementStat(ctx.getSource(), ExtraArgType.getKey(ctx, "key"), null, 0))
+                                                )
+                                                .then(argument("stat", StringArgumentType.string())
+                                                        .suggests(suggestStatKey(queryExecutor))
+                                                        .executes(ctx -> setAchievementStat(ctx.getSource(), ExtraArgType.getKey(ctx, "key"), ExtraArgType.getKey(ctx, "stat"), 1))
+                                                        .then(argument("threshold", LongArgumentType.longArg())
+                                                                .executes(ctx -> setAchievementStat(
+                                                                        ctx.getSource(),
+                                                                        ExtraArgType.getKey(ctx, "key"),
+                                                                        ExtraArgType.getKey(ctx, "stat"),
+                                                                        LongArgumentType.getLong(ctx, "threshold")))
+                                                        )
+                                                )
+                                        )
                                         .then(literal("hidden")
                                                 .then(argument("flag", StringArgumentType.word())
                                                         .suggests((source, builder) -> suggest(Arrays.stream(AchievementHideFlags.values()).map(Enum::name).map(String::toLowerCase), builder))
@@ -112,6 +146,50 @@ public class AchievementsCommand extends AbstractCommand {
                                 )
                         )
                 )
+                .then(literal("stat")
+                        .then(literal("list")
+                                .executes(ctx -> listStats(ctx.getSource()))
+                        )
+                        .then(literal("create")
+                                .then(argument("key", StringArgumentType.string())
+                                        .then(argument("type", StringArgumentType.word())
+                                                .suggests((source, builder) -> suggest(Arrays.stream(StatType.values()).map(Enum::name).map(String::toLowerCase), builder))
+                                                .executes(ctx -> createStat(ctx.getSource(), ExtraArgType.getKey(ctx, "key"), ExtraArgType.getEnum(ctx, "type", StatType.class)))
+                                        )
+                                )
+                        )
+                        .then(literal("delete")
+                                .then(argument("key", StringArgumentType.string())
+                                        .suggests(suggestStatKey(queryExecutor))
+                                        .executes(ctx -> deleteStat(ctx.getSource(), ExtraArgType.getKey(ctx, "key")))
+                                )
+                        )
+                        .then(literal("info")
+                                .then(argument("key", StringArgumentType.string())
+                                        .suggests(suggestStatKey(queryExecutor))
+                                        .executes(ctx -> showStatInfo(ctx.getSource(), ExtraArgType.getKey(ctx, "key")))
+                                )
+                        )
+                )
+                .then(literal("player")
+                        .then(argument("player", StringArgumentType.word())
+                                .then(literal("info")
+                                        .executes(ctx -> showPlayerInfo(ctx.getSource(), getString(ctx, "player")))
+                                )
+                                .then(literal("unlock")
+                                        .then(argument("achievement", StringArgumentType.string())
+                                                .suggests(suggestNonCategoryAchievementKey(queryExecutor))
+                                                .executes(ctx -> unlockAchievement(ctx.getSource(), getString(ctx, "player"), ExtraArgType.getKey(ctx, "achievement")))
+                                        )
+                                )
+                                .then(literal("revoke")
+                                        .then(argument("achievement", StringArgumentType.string())
+                                                .suggests(suggestNonCategoryAchievementKey(queryExecutor))
+                                                .executes(ctx -> revokeAchievement(ctx.getSource(), getString(ctx, "player"), ExtraArgType.getKey(ctx, "achievement")))
+                                        )
+                                )
+                        )
+                )
                 .then(literal("reward")
                         .then(literal("delivery")
                                 .then(literal("list")
@@ -130,6 +208,196 @@ public class AchievementsCommand extends AbstractCommand {
                                 )
                         )
                 );
+    }
+
+    private int listStats(@NotNull CommandSource source) {
+        List<StatData> stats = DataProvider.getAllStats(queryExecutor)
+                .stream()
+                .sorted(Comparator.comparing(stat -> stat.getKey().toString()))
+                .collect(Collectors.toList());
+        if (stats.isEmpty()) {
+            source.sendMessage(Component.text("No stats registered", NamedTextColor.YELLOW));
+        }
+        for (StatData stat : stats) {
+            source.sendMessage(Component.text(stat.getKey() + " ", NamedTextColor.GREEN)
+                    .append(Component.text("(" + stat.getType().name().toLowerCase(Locale.ROOT) + ")", NamedTextColor.GRAY)));
+        }
+        return 1;
+    }
+
+    private int createStat(@NotNull CommandSource source, @NotNull Key key, @NotNull StatType type) {
+        try {
+            ProgressStore.createStat(queryExecutor, key, type);
+        } catch (SQLException e) {
+            source.sendMessage(Component.text("Failed to create stat " + key + ": " + e.getMessage(), NamedTextColor.RED));
+            return 0;
+        }
+        VelocityAchievementManager.sendServerData(queryExecutor);
+        source.sendMessage(Component.text("Created stat " + key + " (" + type.name().toLowerCase(Locale.ROOT) + ")", NamedTextColor.GREEN));
+        return 1;
+    }
+
+    private int deleteStat(@NotNull CommandSource source, @NotNull Key key) {
+        try {
+            ProgressStore.deleteStat(queryExecutor, key);
+        } catch (IllegalArgumentException | IllegalStateException e) {
+            source.sendMessage(Component.text(e.getMessage(), NamedTextColor.RED));
+            return 0;
+        } catch (SQLException e) {
+            throw new RuntimeException(e);
+        }
+        VelocityAchievementManager.sendServerData(queryExecutor);
+        source.sendMessage(Component.text("Deleted stat " + key + " and its values", NamedTextColor.GREEN));
+        return 1;
+    }
+
+    private int showStatInfo(@NotNull CommandSource source, @NotNull Key key) {
+        StatData stat = DataProvider.getStatByKey(queryExecutor, key);
+        if (stat == null) {
+            source.sendMessage(Component.text("Stat does not exist: " + key, NamedTextColor.RED));
+            return 0;
+        }
+        List<Key> achievements = DataProvider.getAchievementKeysByStat(queryExecutor, key);
+        source.sendMessage(Component.text(key + " (" + stat.getType().name().toLowerCase(Locale.ROOT) + ")", NamedTextColor.GREEN));
+        source.sendMessage(Component.text("Referenced by " + achievements.size() + " achievement(s)", NamedTextColor.GRAY));
+        for (Key achievement : achievements) {
+            AchievementData data = DataProvider.getAchievementByKey(queryExecutor, achievement);
+            String threshold = data == null || stat.getType() == StatType.FLAG ? "" : " threshold=" + data.getThreshold();
+            source.sendMessage(Component.text("- " + achievement + threshold, NamedTextColor.GRAY));
+        }
+        return 1;
+    }
+
+    private int showAchievementInfo(@NotNull CommandSource source, @NotNull Key key) {
+        AchievementData data = DataProvider.getAchievementByKey(queryExecutor, key);
+        if (data == null) {
+            return sendMessageMissingAchievement(source, key);
+        }
+        String condition;
+        if (data.getStat() == null) {
+            condition = "none (unlocked directly)";
+        } else {
+            StatData stat = DataProvider.getStatByKey(queryExecutor, data.getStat());
+            condition = describeCondition(data, stat);
+        }
+        source.sendMessage(Component.text(key.toString(), NamedTextColor.GREEN));
+        source.sendMessage(Component.text("Condition: " + condition, NamedTextColor.GRAY));
+        source.sendMessage(Component.text("Point: " + data.getPoint() + ", hidden: " + data.getHidden().name().toLowerCase(Locale.ROOT)
+                + ", flags: " + String.join(", ", data.getFlags()).toLowerCase(Locale.ROOT), NamedTextColor.GRAY));
+        return 1;
+    }
+
+    private static @NotNull String describeCondition(@NotNull AchievementData data, @Nullable StatData stat) {
+        if (stat == null) {
+            return data.getStat() + " (missing stat)";
+        }
+        switch (stat.getType()) {
+            case FLAG:
+                return stat.getKey() + " is raised";
+            case MIN:
+                return stat.getKey() + " <= " + data.getThreshold();
+            default:
+                return stat.getKey() + " >= " + data.getThreshold();
+        }
+    }
+
+    private int setAchievementStat(@NotNull CommandSource source, @NotNull Key key, @Nullable Key stat, long threshold) {
+        try {
+            ProgressStore.setAchievementStat(queryExecutor, key, stat, threshold);
+        } catch (IllegalArgumentException e) {
+            source.sendMessage(Component.text(e.getMessage(), NamedTextColor.RED));
+            return 0;
+        } catch (SQLException e) {
+            throw new RuntimeException(e);
+        }
+        VelocityAchievementManager.sendServerData(queryExecutor);
+        if (stat == null) {
+            source.sendMessage(Component.text("Removed the stat of " + key + "; it can now only be unlocked directly", NamedTextColor.GREEN));
+        } else {
+            source.sendMessage(Component.text("Set the condition of " + key + " to " + stat + " (threshold " + threshold
+                    + "). Players who meet it are unlocked at their next sync.", NamedTextColor.GREEN));
+        }
+        return 1;
+    }
+
+    private @Nullable PlayerData resolvePlayer(@NotNull CommandSource source, @NotNull String nameOrUuid) {
+        try {
+            UUID uuid = UUID.fromString(nameOrUuid);
+            return new PlayerData(uuid, nameOrUuid);
+        } catch (IllegalArgumentException ignored) {
+        }
+        Set<PlayerData> players = DataProvider.getPlayerByName(queryExecutor, nameOrUuid);
+        if (players.isEmpty()) {
+            sendMessageMissingPlayer(source, nameOrUuid);
+            return null;
+        }
+        if (players.size() > 1) {
+            source.sendMessage(Component.text("Multiple players are named " + nameOrUuid + "; use the UUID instead: "
+                    + players.stream().map(p -> p.getId().toString()).collect(Collectors.joining(", ")), NamedTextColor.RED));
+            return null;
+        }
+        return players.iterator().next();
+    }
+
+    private int showPlayerInfo(@NotNull CommandSource source, @NotNull String playerName) {
+        PlayerData player = resolvePlayer(source, playerName);
+        if (player == null) {
+            return 0;
+        }
+        PlayerProgress progress = DataProvider.getPlayerProgress(queryExecutor, player.getId());
+        source.sendMessage(Component.text(player.getName() + " (" + player.getId() + ")", NamedTextColor.GREEN));
+        source.sendMessage(Component.text("Stats stored in the database (" + progress.getStats().size() + "):", NamedTextColor.GOLD));
+        progress.getStats().entrySet().stream()
+                .sorted(Map.Entry.comparingByKey(Comparator.comparing(Key::toString)))
+                .forEach(e -> source.sendMessage(Component.text("- " + e.getKey() + " = " + e.getValue(), NamedTextColor.GRAY)));
+        source.sendMessage(Component.text("Unlocked achievements (" + progress.getUnlocked().size() + "):", NamedTextColor.GOLD));
+        progress.getUnlocked().stream()
+                .map(Key::toString)
+                .sorted()
+                .forEach(k -> source.sendMessage(Component.text("- " + k, NamedTextColor.GRAY)));
+        return 1;
+    }
+
+    private int unlockAchievement(@NotNull CommandSource source, @NotNull String playerName, @NotNull Key key) {
+        PlayerData player = resolvePlayer(source, playerName);
+        if (player == null) {
+            return 0;
+        }
+        boolean unlocked;
+        try {
+            unlocked = AzisabaAchievementsProvider.get().getAchievementManager().unlockAchievement(player.getId(), key).join();
+        } catch (CompletionException e) {
+            source.sendMessage(Component.text("Failed to unlock " + key + ": " + e.getCause().getMessage(), NamedTextColor.RED));
+            return 0;
+        }
+        if (unlocked) {
+            source.sendMessage(Component.text("Unlocked " + key + " for " + player.getName(), NamedTextColor.GREEN));
+        } else {
+            source.sendMessage(Component.text(player.getName() + " has already unlocked " + key, NamedTextColor.YELLOW));
+        }
+        return 1;
+    }
+
+    private int revokeAchievement(@NotNull CommandSource source, @NotNull String playerName, @NotNull Key key) {
+        PlayerData player = resolvePlayer(source, playerName);
+        if (player == null) {
+            return 0;
+        }
+        boolean revoked;
+        try {
+            revoked = ProgressStore.revokeAchievement(queryExecutor, player.getId(), key);
+        } catch (SQLException e) {
+            throw new RuntimeException(e);
+        }
+        if (!revoked) {
+            source.sendMessage(Component.text(player.getName() + " has not unlocked " + key, NamedTextColor.YELLOW));
+            return 0;
+        }
+        AzisabaAchievementsProvider.get().getPacketSender().sendPacket(new PacketServerPlayerUpdated(player.getId()));
+        VelocityAchievementManager.sendServerData(queryExecutor);
+        source.sendMessage(Component.text("Revoked " + key + " from " + player.getName()
+                + ". If the stat condition is still met, it is unlocked again at the next sync.", NamedTextColor.GREEN));
+        return 1;
     }
 
     private int listDeliveries(@NotNull CommandSource source, @NotNull String playerName) {

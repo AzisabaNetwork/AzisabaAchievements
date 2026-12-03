@@ -34,6 +34,8 @@ public final class DatabaseManager implements QueryExecutor {
                     "  `id` BIGINT NOT NULL AUTO_INCREMENT," + // internal id
                     "  `key` VARCHAR(255) NOT NULL UNIQUE," + // stat key
                     "  `type` VARCHAR(16) NOT NULL," + // see StatType
+                    "  `starts_at` BIGINT NULL," + // epoch millis, inclusive; null if open
+                    "  `ends_at` BIGINT NULL," + // epoch millis, exclusive; null if open
                     "  PRIMARY KEY (`id`)" +
                     ") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci");
             statement.executeUpdate("CREATE TABLE IF NOT EXISTS `achievements` (" +
@@ -108,6 +110,24 @@ public final class DatabaseManager implements QueryExecutor {
                     ") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci");
         });
         migrateLegacyProgress();
+        migrateStatPeriod();
+    }
+
+    /**
+     * Adds the period columns to {@code stats} (2.1.0) and clears the removed {@code SEASONAL} achievement flag.
+     */
+    @SuppressWarnings("SqlNoDataSourceInspection")
+    private void migrateStatPeriod() throws SQLException {
+        use(connection -> {
+            try (Statement statement = connection.createStatement()) {
+                if (!hasColumn(connection, "stats", "starts_at")) {
+                    statement.executeUpdate("ALTER TABLE `stats` " +
+                            "ADD COLUMN `starts_at` BIGINT NULL AFTER `type`, " +
+                            "ADD COLUMN `ends_at` BIGINT NULL AFTER `starts_at`");
+                }
+                statement.executeUpdate("UPDATE `achievements` SET `flags` = `flags` & ~4 WHERE (`flags` & 4) <> 0");
+            }
+        });
     }
 
     /**

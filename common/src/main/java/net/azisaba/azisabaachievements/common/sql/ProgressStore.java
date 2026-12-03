@@ -16,6 +16,7 @@ import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
+import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
 
@@ -59,6 +60,42 @@ public final class ProgressStore {
             ps.setLong(1, stat.getId());
             ps.executeUpdate();
         });
+    }
+
+    /**
+     * Sets the period of a stat. Outside the period, its values cannot be updated and achievements that refer to it are
+     * not unlocked. Unlocks made during the period are kept.
+     * @param startsAt the start (inclusive), or null if open
+     * @param endsAt the end (exclusive), or null if open
+     * @return the updated stat
+     * @throws IllegalArgumentException if the stat does not exist or the start is not before the end
+     */
+    public static @NotNull StatData setStatPeriod(
+            @NotNull DatabaseManager db,
+            @NotNull Key key,
+            @Nullable Instant startsAt,
+            @Nullable Instant endsAt
+    ) throws SQLException {
+        StatData stat = DataProvider.getStatByKey(db, key);
+        if (stat == null) {
+            throw new IllegalArgumentException("Stat does not exist: " + key);
+        }
+        StatData updated = stat.withPeriod(startsAt, endsAt);
+        db.queryVoid("UPDATE `stats` SET `starts_at` = ?, `ends_at` = ? WHERE `id` = ?", ps -> {
+            setInstant(ps, 1, startsAt);
+            setInstant(ps, 2, endsAt);
+            ps.setLong(3, stat.getId());
+            ps.executeUpdate();
+        });
+        return updated;
+    }
+
+    private static void setInstant(@NotNull PreparedStatement ps, int index, @Nullable Instant instant) throws SQLException {
+        if (instant == null) {
+            ps.setNull(index, java.sql.Types.BIGINT);
+        } else {
+            ps.setLong(index, instant.toEpochMilli());
+        }
     }
 
     /**
@@ -140,6 +177,7 @@ public final class ProgressStore {
      * Updates a stat value in a transaction.
      * @return the new value, or null if the record was removed
      * @throws IllegalArgumentException if the stat does not exist or the operation does not support the stat type
+     * @throws IllegalStateException if the stat is outside its period
      * @throws ArithmeticException if the value overflows
      */
     public static @Nullable Long updateStat(
@@ -156,6 +194,7 @@ public final class ProgressStore {
                 if (stat == null) {
                     throw new IllegalArgumentException("Stat does not exist: " + statKey);
                 }
+                stat.requireActive(Instant.now());
                 Long current = getValueForUpdate(connection, playerId, stat.getId());
                 Long next = operation.apply(stat.getType(), current, value);
                 if (next == null) {
@@ -186,7 +225,7 @@ public final class ProgressStore {
     }
 
     private static @Nullable StatData getStat(@NotNull Connection connection, @NotNull Key key) throws SQLException {
-        try (PreparedStatement statement = connection.prepareStatement("SELECT `id`, `key`, `type` FROM `stats` WHERE `key` = ?")) {
+        try (PreparedStatement statement = connection.prepareStatement(DataProvider.STAT_SELECT + " WHERE `key` = ?")) {
             statement.setString(1, key.toString());
             try (ResultSet rs = statement.executeQuery()) {
                 return rs.next() ? DataProvider.readStat(rs) : null;

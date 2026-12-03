@@ -4,12 +4,14 @@ import net.azisaba.azisabaachievements.api.Key;
 import net.azisaba.azisabaachievements.api.achievement.AchievementData;
 import net.azisaba.azisabaachievements.api.achievement.PlayerProgress;
 import net.azisaba.azisabaachievements.api.achievement.StatData;
+import net.azisaba.azisabaachievements.api.achievement.StatPeriodState;
 import net.azisaba.azisabaachievements.api.achievement.StatType;
 import net.azisaba.azisabaachievements.api.achievement.UnlockEvaluator;
 import org.jetbrains.annotations.Contract;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
+import java.time.Instant;
 import java.util.Map;
 
 /**
@@ -18,10 +20,65 @@ import java.util.Map;
 public final class ProgressView {
     private final PlayerProgress progress;
     private final Map<Key, StatData> stats;
+    private final Instant now;
 
     public ProgressView(@NotNull PlayerProgress progress, @NotNull Map<Key, StatData> stats) {
+        this(progress, stats, Instant.now());
+    }
+
+    /**
+     * @param now the time used to check the period of stats
+     */
+    public ProgressView(@NotNull PlayerProgress progress, @NotNull Map<Key, StatData> stats, @NotNull Instant now) {
         this.progress = progress;
         this.stats = stats;
+        this.now = now;
+    }
+
+    @Contract(pure = true)
+    public @NotNull Instant getNow() {
+        return now;
+    }
+
+    /**
+     * Returns the stat of the achievement, or null if it has no (known) stat.
+     */
+    @Contract(pure = true)
+    public @Nullable StatData getStat(@NotNull AchievementData data) {
+        Key stat = data.getStat();
+        return stat == null ? null : stats.get(stat);
+    }
+
+    /**
+     * Returns the period state of the achievement's stat, or null if the stat has no period (or there is no stat).
+     */
+    @Contract(pure = true)
+    public @Nullable StatPeriodState getPeriodState(@NotNull AchievementData data) {
+        StatData stat = getStat(data);
+        if (stat == null || !stat.isLimited()) {
+            return null;
+        }
+        return stat.getPeriodState(now);
+    }
+
+    /**
+     * Returns whether the achievement can be unlocked by its stat now, i.e. its stat is not outside its period.
+     * Achievements that can be unlocked count towards the total; ones whose period has not started or has ended do
+     * not, unless already unlocked.
+     */
+    @Contract(pure = true)
+    public boolean isAvailable(@NotNull AchievementData data) {
+        StatPeriodState state = getPeriodState(data);
+        return state == null || state == StatPeriodState.ACTIVE;
+    }
+
+    /**
+     * Returns whether the achievement is shown in the GUI. Achievements whose period has not started are hidden
+     * unless already unlocked.
+     */
+    @Contract(pure = true)
+    public boolean isVisible(@NotNull AchievementData data) {
+        return getPeriodState(data) != StatPeriodState.UPCOMING || isUnlocked(data);
     }
 
     @Contract(pure = true)

@@ -56,6 +56,7 @@ public class AchievementsMainScreen extends Screen {
                 .stream()
                 .map(TranslatedAchievement::getData)
                 .filter(data -> !data.getFlags().contains(AchievementFlags.UNOBTAINABLE) && !data.getFlags().contains(AchievementFlags.CATEGORY))
+                .filter(view::isAvailable) // limited-time achievements count only during the period (or once unlocked)
                 .collect(Collectors.toSet());
     }
 
@@ -155,17 +156,12 @@ public class AchievementsMainScreen extends Screen {
             }
             Predicate<AchievementData> filter;
             switch (button.type) {
-                case SEASONAL:
-                    filter = data -> data.getFlags().contains(AchievementFlags.SEASONAL) &&
-                            !data.getFlags().contains(AchievementFlags.UNOBTAINABLE);
-                    break;
                 case LEGACY:
                     filter = data -> data.getFlags().contains(AchievementFlags.UNOBTAINABLE);
                     break;
                 case CATEGORY:
                 default:
-                    filter = data -> !data.getFlags().contains(AchievementFlags.SEASONAL) &&
-                            !data.getFlags().contains(AchievementFlags.UNOBTAINABLE) &&
+                    filter = data -> !data.getFlags().contains(AchievementFlags.UNOBTAINABLE) &&
                             data.getKey().toString().startsWith("azisaba:" + button.category + '/');
                     break;
             }
@@ -173,6 +169,7 @@ public class AchievementsMainScreen extends Screen {
                     screen.achievements
                             .stream()
                             .filter(achievement -> filter.test(achievement.getData()) &&
+                                    screen.view.isVisible(achievement.getData()) &&
                                     filterHiddenAchievements(achievement.getData(), screen.view))
                             .sorted((a, b) -> compareAchievementData(screen.view, a.getData(), b.getData()))
                             .collect(Collectors.toList());

@@ -17,10 +17,10 @@ import net.azisaba.azisabaachievements.api.scheduler.TaskScheduler;
 import net.azisaba.azisabaachievements.spigot.data.AchievementDataCache;
 import net.azisaba.azisabaachievements.spigot.data.TranslatedAchievement;
 import net.azisaba.azisabaachievements.spigot.network.ProxyRequests;
-import org.bukkit.Bukkit;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
+import java.time.Instant;
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
@@ -90,8 +90,8 @@ public class SpigotAchievementManager implements AchievementManager {
     }
 
     /**
-     * Writes the value through the registered {@link StatProvider}, then syncs the player, which unlocks achievements
-     * whose condition is met.
+     * Writes the value through the {@link StatProvider} that serves the stat, then syncs the player, which unlocks
+     * achievements whose condition is met. Fails while the stat is outside its period.
      */
     @Override
     public @NotNull CompletableFuture<Void> updateStat(@NotNull UUID uuid, @NotNull Key stat, @NotNull StatOperation operation, long value) {
@@ -103,9 +103,14 @@ public class SpigotAchievementManager implements AchievementManager {
             return CompletableFuture.failedFuture(new IllegalArgumentException(
                     operation.name().toLowerCase() + " is not supported for " + data.getType().name().toLowerCase() + " stats"));
         }
-        StatProvider provider = Bukkit.getServicesManager().load(StatProvider.class);
+        try {
+            data.requireActive(Instant.now());
+        } catch (IllegalStateException e) {
+            return CompletableFuture.failedFuture(e);
+        }
+        StatProvider provider = StatProviderRouter.getProvider(data);
         if (provider == null) {
-            return CompletableFuture.failedFuture(new IllegalStateException("No StatProvider registered"));
+            return CompletableFuture.failedFuture(new IllegalStateException("No StatProvider serves " + stat));
         }
         return supplyAsync(() -> {
             provider.updateStat(uuid, data, operation, value);

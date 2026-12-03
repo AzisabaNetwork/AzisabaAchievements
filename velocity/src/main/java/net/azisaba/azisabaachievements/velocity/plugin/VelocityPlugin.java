@@ -63,7 +63,7 @@ public class VelocityPlugin implements PacketRegistryPair {
 
     @Subscribe
     public void onProxyInitialization(ProxyInitializeEvent e) {
-        server.getCommandManager().register(new AchievementsCommand(databaseManager, rewardService).createCommand());
+        server.getCommandManager().register(new AchievementsCommand(databaseManager, rewardService, config.timezone).createCommand());
 
         serverIdProvider.runIdKeeperTask(AzisabaAchievementsProvider.get().getScheduler());
         logger.info("This proxy's ID is " + serverIdProvider.getId());

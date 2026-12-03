@@ -15,9 +15,8 @@ main-menu:
   # ボタン一覧。キー(id)は任意の名前
   #   slot: スロット番号 (0始まり)
   #   item: アイテムID (Material名, 例: GRASS_BLOCK)
-  #   type: category | seasonal | legacy (省略時 category)
-  #     category: キーが azisaba:<category>/ で始まる実績を表示
-  #     seasonal: SEASONAL フラグ付きの実績を表示
+  #   type: category | legacy (省略時 category)
+  #     category: キーが azisaba:<category>/ で始まる実績を表示 (期間限定の実績も含む。開始前のものは非表示)
   #     legacy:   UNOBTAINABLE フラグ付きの実績を表示
   #   category: type が category のときのサーバーカテゴリ (省略時は id)
   buttons:
@@ -60,16 +59,6 @@ main-menu:
       item: ECHO_SHARD
       category: kizmet
       name: "&6Kizmet"
-    seasonal:
-      slot: 21
-      item: APPLE
-      type: seasonal
-      name:
-        ja: "&aシーズン実績"
-        en: "&aSeasonal Achievements"
-      lore:
-        ja: "&eこれらの実績は期間限定で解除が可能です。"
-        en: "&eThese achievements are only available for a limited time."
     legacy:
       slot: 23
       item: DIAMOND_BLOCK

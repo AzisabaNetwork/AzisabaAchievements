@@ -7,3 +7,6 @@ redis:
 rewards:
   # Logical server/series id. Servers sharing rewards for the same series use the same id.
   server-id: default
+
+# Timezone used to display the period of limited-time achievements
+timezone: Asia/Tokyo

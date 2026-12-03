@@ -1,6 +1,6 @@
 package net.azisaba.azisabaachievements.spigot.listener;
 
-import net.azisaba.azisabaachievements.api.achievement.ProgressProvider;
+import net.azisaba.azisabaachievements.api.achievement.StatProvider;
 import net.azisaba.azisabaachievements.spigot.event.ProgressUpdatedEvent;
 import net.azisaba.azisabaachievements.spigot.plugin.SpigotPlugin;
 import org.bukkit.Bukkit;
@@ -10,6 +10,7 @@ import org.bukkit.event.EventHandler;
 import org.bukkit.event.Listener;
 import org.bukkit.event.player.AsyncPlayerPreLoginEvent;
 import org.bukkit.event.player.PlayerJoinEvent;
+import org.bukkit.event.player.PlayerQuitEvent;
 import org.bukkit.event.server.ServiceRegisterEvent;
 import org.bukkit.inventory.Inventory;
 import org.bukkit.inventory.ItemStack;
@@ -31,7 +32,16 @@ public class PlayerJoinListener implements Listener {
 
     @EventHandler
     public void onPreLogin(AsyncPlayerPreLoginEvent e) {
-        plugin.getProgressSynchronizer().sync(e.getUniqueId());
+        try {
+            plugin.getProgressSynchronizer().sync(e.getUniqueId());
+        } catch (RuntimeException ex) {
+            plugin.getLogger().warning("Failed to sync achievements of " + e.getName() + ": " + ex.getMessage());
+        }
+    }
+
+    @EventHandler
+    public void onQuit(PlayerQuitEvent e) {
+        plugin.getAchievementDataCache().removePlayerProgress(e.getPlayer().getUniqueId());
     }
 
     @EventHandler
@@ -47,7 +57,7 @@ public class PlayerJoinListener implements Listener {
 
     @EventHandler
     public void onServiceRegister(@NotNull ServiceRegisterEvent e) {
-        if (e.getProvider().getService() != ProgressProvider.class) {
+        if (e.getProvider().getService() != StatProvider.class) {
             return;
         }
         for (Player player : Bukkit.getOnlinePlayers()) {

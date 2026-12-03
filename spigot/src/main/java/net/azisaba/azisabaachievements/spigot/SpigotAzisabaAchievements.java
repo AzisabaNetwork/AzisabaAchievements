@@ -17,9 +17,11 @@ public class SpigotAzisabaAchievements extends AbstractAzisabaAchievements {
         this.scheduler = new SpigotTaskScheduler(plugin);
         this.achievementManager = new SpigotAchievementManager(
                 getPacketSender(),
+                plugin.getProxyRequests(),
                 plugin.getAchievementDataCache(),
                 plugin.getProgressSynchronizer(),
-                scheduler);
+                scheduler,
+                plugin.getPluginConfig().rewardServerId);
     }
 
     @NotNull

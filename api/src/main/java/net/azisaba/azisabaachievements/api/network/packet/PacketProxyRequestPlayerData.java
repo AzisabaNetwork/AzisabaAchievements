@@ -8,32 +8,39 @@ import org.jetbrains.annotations.NotNull;
 import java.util.UUID;
 
 /**
- * This packet is sent from server to proxy to request the achievement progression data of a player. This packet is
- * sent automatically when a player joins the server (not the proxy).
- * The server may delete their cache of the player's data if they have not been online for a while.
+ * This packet is sent from server to proxy to request the stat values stored in the database and the unlocked
+ * achievements of a player.
  * @see PacketServerPlayerData
  */
 public class PacketProxyRequestPlayerData extends Packet<ProxyPacketListener> {
+    private final UUID seq;
     private final UUID playerId;
 
     public PacketProxyRequestPlayerData(@NotNull PacketByteBuf buf) {
         super(buf);
+        this.seq = buf.readUUID();
         this.playerId = buf.readUUID();
     }
 
     public PacketProxyRequestPlayerData(@NotNull UUID playerId) {
         super(PacketByteBuf.EMPTY);
+        this.seq = UUID.randomUUID();
         this.playerId = playerId;
     }
 
     @Override
     public void write(@NotNull PacketByteBuf buf) {
-        buf.writeUUID(this.playerId);
+        buf.writeUUID(seq);
+        buf.writeUUID(playerId);
     }
 
     @Override
     public void handle(@NotNull ProxyPacketListener packetListener) {
         packetListener.handle(this);
+    }
+
+    public @NotNull UUID getSeq() {
+        return seq;
     }
 
     public @NotNull UUID getPlayerId() {

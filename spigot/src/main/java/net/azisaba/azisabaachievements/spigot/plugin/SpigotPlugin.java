@@ -2,7 +2,7 @@ package net.azisaba.azisabaachievements.spigot.plugin;
 
 import net.azisaba.azisabaachievements.api.AzisabaAchievementsProviderSetter;
 import net.azisaba.azisabaachievements.api.Side;
-import net.azisaba.azisabaachievements.api.achievement.ProgressProvider;
+import net.azisaba.azisabaachievements.api.achievement.StatProvider;
 import net.azisaba.azisabaachievements.api.network.PacketListener;
 import net.azisaba.azisabaachievements.api.network.PacketRegistry;
 import net.azisaba.azisabaachievements.api.network.PacketRegistryPair;
@@ -10,7 +10,7 @@ import net.azisaba.azisabaachievements.common.message.Messages;
 import net.azisaba.azisabaachievements.common.network.PacketRegistryImpl;
 import net.azisaba.azisabaachievements.common.redis.JedisBox;
 import net.azisaba.azisabaachievements.spigot.SpigotAzisabaAchievements;
-import net.azisaba.azisabaachievements.spigot.achievement.DatabaseProgressProvider;
+import net.azisaba.azisabaachievements.spigot.achievement.DatabaseStatProvider;
 import net.azisaba.azisabaachievements.spigot.achievement.ProgressSynchronizer;
 import net.azisaba.azisabaachievements.spigot.command.AzisabaAchievementsCommand;
 import net.azisaba.azisabaachievements.spigot.data.AchievementDataCache;
@@ -19,6 +19,7 @@ import net.azisaba.azisabaachievements.spigot.gui.AchievementsMainScreen;
 import net.azisaba.azisabaachievements.spigot.gui.MainMenuConfig;
 import net.azisaba.azisabaachievements.spigot.listener.AchievementUnlockedListener;
 import net.azisaba.azisabaachievements.spigot.listener.PlayerJoinListener;
+import net.azisaba.azisabaachievements.spigot.network.ProxyRequests;
 import net.azisaba.azisabaachievements.spigot.network.SpigotPacketListener;
 import net.azisaba.azisabaachievements.spigot.reward.RewardDeliveryExecutor;
 import org.bukkit.Bukkit;
@@ -43,7 +44,8 @@ public class SpigotPlugin extends JavaPlugin implements PacketRegistryPair {
     private JedisBox jedisBox;
     private AchievementDataCache achievementDataCache;
     private ProgressSynchronizer progressSynchronizer;
-    private DatabaseProgressProvider databaseProgressProvider;
+    private ProxyRequests proxyRequests;
+    private DatabaseStatProvider databaseStatProvider;
     private RewardDeliveryExecutor rewardDeliveryExecutor;
 
     public SpigotPlugin() {
@@ -76,8 +78,9 @@ public class SpigotPlugin extends JavaPlugin implements PacketRegistryPair {
         }
         jedisBox = createJedisBox();
         achievementDataCache = new AchievementDataCache(jedisBox.getPubSubHandler());
+        proxyRequests = new ProxyRequests(jedisBox.getPubSubHandler());
         progressSynchronizer = new ProgressSynchronizer(this);
-        databaseProgressProvider = new DatabaseProgressProvider(jedisBox.getPubSubHandler(), pluginConfig.rewardServerId);
+        databaseStatProvider = new DatabaseStatProvider(proxyRequests);
         rewardDeliveryExecutor = new RewardDeliveryExecutor(this);
         AzisabaAchievementsProviderSetter.setInstance(new SpigotAzisabaAchievements(this));
     }
@@ -94,7 +97,7 @@ public class SpigotPlugin extends JavaPlugin implements PacketRegistryPair {
         }
         getLogger().info("Initial data load completed in " + (System.currentTimeMillis() - start) + " ms.");
         // fallback provider; any external provider registered with a higher priority takes precedence
-        Bukkit.getServicesManager().register(ProgressProvider.class, databaseProgressProvider, this, ServicePriority.Lowest);
+        Bukkit.getServicesManager().register(StatProvider.class, databaseStatProvider, this, ServicePriority.Lowest);
         Bukkit.getPluginManager().registerEvents(new PlayerJoinListener(this), this);
         Bukkit.getPluginManager().registerEvents(new AchievementUnlockedListener(this), this);
         Bukkit.getPluginManager().registerEvents(new AchievementsMainScreen.EventListener(), this);
@@ -158,8 +161,13 @@ public class SpigotPlugin extends JavaPlugin implements PacketRegistryPair {
     }
 
     @NotNull
-    public DatabaseProgressProvider getDatabaseProgressProvider() {
-        return Objects.requireNonNull(databaseProgressProvider, "DatabaseProgressProvider is not initialized");
+    public ProxyRequests getProxyRequests() {
+        return Objects.requireNonNull(proxyRequests, "ProxyRequests is not initialized");
+    }
+
+    @NotNull
+    public DatabaseStatProvider getDatabaseStatProvider() {
+        return Objects.requireNonNull(databaseStatProvider, "DatabaseStatProvider is not initialized");
     }
 
     @NotNull

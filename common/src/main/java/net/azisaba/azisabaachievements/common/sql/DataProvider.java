@@ -5,7 +5,9 @@ import net.azisaba.azisabaachievements.api.achievement.AchievementData;
 import net.azisaba.azisabaachievements.api.achievement.AchievementFlags;
 import net.azisaba.azisabaachievements.api.achievement.AchievementHideFlags;
 import net.azisaba.azisabaachievements.api.achievement.AchievementTranslationData;
-import net.azisaba.azisabaachievements.api.achievement.PlayerAchievementData;
+import net.azisaba.azisabaachievements.api.achievement.PlayerProgress;
+import net.azisaba.azisabaachievements.api.achievement.StatData;
+import net.azisaba.azisabaachievements.api.achievement.StatType;
 import net.azisaba.azisabaachievements.api.util.MagicConstantBitField;
 import net.azisaba.azisabaachievements.common.data.PlayerData;
 import net.azisaba.azisabaachievements.common.util.QueryExecutor;
@@ -18,6 +20,7 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.util.AbstractMap;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
@@ -26,6 +29,32 @@ import java.util.UUID;
 
 @SuppressWarnings("PatternValidation") // Adding @Subst at every method is annoying
 public class DataProvider {
+    /**
+     * Selects the columns read by {@link #readAchievement(ResultSet)}. Append a {@code WHERE} clause as needed.
+     */
+    public static final String ACHIEVEMENT_SELECT =
+            "SELECT a.`id`, a.`key`, s.`key` AS `stat_key`, a.`threshold`, a.`point`, a.`hidden`, a.`flags` " +
+                    "FROM `achievements` a LEFT JOIN `stats` s ON s.`id` = a.`stat_id`";
+
+    @Contract(pure = true)
+    public static @NotNull AchievementData readAchievement(@NotNull ResultSet rs) throws SQLException {
+        String statKey = rs.getString("stat_key");
+        return new AchievementData(
+                rs.getLong("id"),
+                Key.key(rs.getString("key")),
+                statKey == null ? null : Key.key(statKey),
+                rs.getLong("threshold"),
+                rs.getInt("point"),
+                AchievementHideFlags.values()[rs.getInt("hidden")],
+                MagicConstantBitField.of(AchievementFlags.class, rs.getInt("flags"))
+        );
+    }
+
+    @Contract(pure = true)
+    public static @NotNull StatData readStat(@NotNull ResultSet rs) throws SQLException {
+        return new StatData(rs.getLong("id"), Key.key(rs.getString("key")), StatType.valueOf(rs.getString("type")));
+    }
+
     @Contract(pure = true)
     public static @Nullable Key getAchievementKeyById(@NotNull QueryExecutor queryExecutor, long id) {
         try {
@@ -63,21 +92,10 @@ public class DataProvider {
     @Nullable
     public static AchievementData getAchievementById(@NotNull QueryExecutor queryExecutor, long id) {
         try {
-            return queryExecutor.query("SELECT `id`, `key`, `count`, `point`, `hidden`, `flags` FROM `achievements` WHERE `id` = ?", ps -> {
+            return queryExecutor.query(ACHIEVEMENT_SELECT + " WHERE a.`id` = ?", ps -> {
                 ps.setLong(1, id);
                 try (ResultSet rs = ps.executeQuery()) {
-                    if (rs.next()) {
-                        return new AchievementData(
-                                rs.getLong("id"),
-                                Key.key(rs.getString("key")),
-                                rs.getLong("count"),
-                                rs.getInt("point"),
-                                AchievementHideFlags.values()[rs.getInt("hidden")],
-                                MagicConstantBitField.of(AchievementFlags.class, rs.getInt("flags"))
-                        );
-                    } else {
-                        return null;
-                    }
+                    return rs.next() ? readAchievement(rs) : null;
                 }
             });
         } catch (SQLException e) {
@@ -89,21 +107,66 @@ public class DataProvider {
     @Nullable
     public static AchievementData getAchievementByKey(@NotNull QueryExecutor queryExecutor, @NotNull Key key) {
         try {
-            return queryExecutor.query("SELECT `id`, `key`, `count`, `point`, `hidden`, `flags` FROM `achievements` WHERE `key` = ?", ps -> {
+            return queryExecutor.query(ACHIEVEMENT_SELECT + " WHERE a.`key` = ?", ps -> {
                 ps.setString(1, key.toString());
                 try (ResultSet rs = ps.executeQuery()) {
-                    if (rs.next()) {
-                        return new AchievementData(
-                                rs.getLong("id"),
-                                Key.key(rs.getString("key")),
-                                rs.getLong("count"),
-                                rs.getInt("point"),
-                                AchievementHideFlags.values()[rs.getInt("hidden")],
-                                MagicConstantBitField.of(AchievementFlags.class, rs.getInt("flags"))
-                        );
-                    } else {
-                        return null;
+                    return rs.next() ? readAchievement(rs) : null;
+                }
+            });
+        } catch (SQLException e) {
+            throw new RuntimeException(e);
+        }
+    }
+
+    @Contract(pure = true)
+    public static @Nullable StatData getStatByKey(@NotNull QueryExecutor queryExecutor, @NotNull Key key) {
+        try {
+            return queryExecutor.query("SELECT `id`, `key`, `type` FROM `stats` WHERE `key` = ?", ps -> {
+                ps.setString(1, key.toString());
+                try (ResultSet rs = ps.executeQuery()) {
+                    return rs.next() ? readStat(rs) : null;
+                }
+            });
+        } catch (SQLException e) {
+            throw new RuntimeException(e);
+        }
+    }
+
+    @Contract(pure = true)
+    public static @NotNull Set<StatData> getAllStats(@NotNull QueryExecutor queryExecutor) {
+        try {
+            return queryExecutor.query("SELECT `id`, `key`, `type` FROM `stats`", ps -> {
+                try (ResultSet rs = ps.executeQuery()) {
+                    Set<StatData> set = new HashSet<>();
+                    while (rs.next()) {
+                        set.add(readStat(rs));
                     }
+                    return set;
+                }
+            });
+        } catch (SQLException e) {
+            throw new RuntimeException(e);
+        }
+    }
+
+    /**
+     * Returns the keys of achievements that refer to the stat.
+     * @param queryExecutor the query executor
+     * @param statKey the stat key
+     * @return the achievement keys
+     */
+    @Contract(pure = true)
+    public static @NotNull List<Key> getAchievementKeysByStat(@NotNull QueryExecutor queryExecutor, @NotNull Key statKey) {
+        try {
+            return queryExecutor.query("SELECT a.`key` FROM `achievements` a JOIN `stats` s ON s.`id` = a.`stat_id` " +
+                    "WHERE s.`key` = ? ORDER BY a.`key`", ps -> {
+                ps.setString(1, statKey.toString());
+                try (ResultSet rs = ps.executeQuery()) {
+                    List<Key> list = new ArrayList<>();
+                    while (rs.next()) {
+                        list.add(Key.key(rs.getString(1)));
+                    }
+                    return list;
                 }
             });
         } catch (SQLException e) {
@@ -167,18 +230,11 @@ public class DataProvider {
     @NotNull
     public static Set<AchievementData> getAllAchievements(@NotNull QueryExecutor queryExecutor) {
         try {
-            return queryExecutor.query("SELECT `id`, `key`, `count`, `point`, `hidden`, `flags` FROM `achievements`", ps -> {
+            return queryExecutor.query(ACHIEVEMENT_SELECT, ps -> {
                 try (ResultSet rs = ps.executeQuery()) {
                     Set<AchievementData> set = new HashSet<>();
                     while (rs.next()) {
-                        set.add(new AchievementData(
-                                rs.getLong("id"),
-                                Key.key(rs.getString("key")),
-                                rs.getLong("count"),
-                                rs.getInt("point"),
-                                AchievementHideFlags.values()[rs.getInt("hidden")],
-                                MagicConstantBitField.of(AchievementFlags.class, rs.getInt("flags"))
-                        ));
+                        set.add(readAchievement(rs));
                     }
                     return set;
                 }
@@ -214,22 +270,47 @@ public class DataProvider {
         }
     }
 
+    /**
+     * Returns the stat values of a player stored in the database, keyed by stat key.
+     * @param queryExecutor the query executor
+     * @param uuid the player uuid
+     * @return the stat values
+     */
     @Contract(pure = true)
-    @NotNull
-    public static Set<PlayerAchievementData> getPlayerAchievements(@NotNull QueryExecutor queryExecutor, @NotNull UUID uuid) {
+    public static @NotNull Map<Key, Long> getPlayerStats(@NotNull QueryExecutor queryExecutor, @NotNull UUID uuid) {
         try {
-            return queryExecutor.query("SELECT `player_achievements`.*, `achievements`.`key` FROM `player_achievements` " +
-                    "LEFT JOIN `achievements` ON `player_achievements`.`achievement_id` = `achievements`.`id` " +
-                    "WHERE `player_achievements`.`player_id` = ?", ps -> {
+            return queryExecutor.query("SELECT s.`key`, ps.`value` FROM `player_stats` ps " +
+                    "JOIN `stats` s ON s.`id` = ps.`stat_id` WHERE ps.`player_id` = ?", ps -> {
                 ps.setString(1, uuid.toString());
                 try (ResultSet rs = ps.executeQuery()) {
-                    Set<PlayerAchievementData> set = new HashSet<>();
+                    Map<Key, Long> map = new HashMap<>();
                     while (rs.next()) {
-                        set.add(new PlayerAchievementData(
-                                uuid,
-                                Key.key(rs.getString("key")),
-                                rs.getLong("count")
-                        ));
+                        map.put(Key.key(rs.getString(1)), rs.getLong(2));
+                    }
+                    return map;
+                }
+            });
+        } catch (SQLException e) {
+            throw new RuntimeException(e);
+        }
+    }
+
+    /**
+     * Returns the keys of achievements unlocked by a player.
+     * @param queryExecutor the query executor
+     * @param uuid the player uuid
+     * @return the achievement keys
+     */
+    @Contract(pure = true)
+    public static @NotNull Set<Key> getPlayerUnlocks(@NotNull QueryExecutor queryExecutor, @NotNull UUID uuid) {
+        try {
+            return queryExecutor.query("SELECT a.`key` FROM `player_unlocks` pu " +
+                    "JOIN `achievements` a ON a.`id` = pu.`achievement_id` WHERE pu.`player_id` = ?", ps -> {
+                ps.setString(1, uuid.toString());
+                try (ResultSet rs = ps.executeQuery()) {
+                    Set<Key> set = new HashSet<>();
+                    while (rs.next()) {
+                        set.add(Key.key(rs.getString(1)));
                     }
                     return set;
                 }
@@ -240,43 +321,19 @@ public class DataProvider {
     }
 
     @Contract(pure = true)
-    @Nullable
-    public static PlayerAchievementData getPlayerAchievement(@NotNull QueryExecutor queryExecutor, @NotNull UUID uuid, @NotNull Key key) {
-        try {
-            return queryExecutor.query("SELECT `player_achievements`.count FROM `player_achievements` " +
-                    "LEFT JOIN `achievements` ON `player_achievements`.`achievement_id` = `achievements`.`id` " +
-                    "WHERE `player_achievements`.`player_id` = ? AND `achievements`.`key` = ?", ps -> {
-                ps.setString(1, uuid.toString());
-                ps.setString(2, key.toString());
-                try (ResultSet rs = ps.executeQuery()) {
-                    if (rs.next()) {
-                        return new PlayerAchievementData(uuid, key, rs.getLong("count"));
-                    } else {
-                        return null;
-                    }
-                }
-            });
-        } catch (SQLException e) {
-            throw new RuntimeException(e);
-        }
+    public static @NotNull PlayerProgress getPlayerProgress(@NotNull QueryExecutor queryExecutor, @NotNull UUID uuid) {
+        return new PlayerProgress(uuid, getPlayerStats(queryExecutor, uuid), getPlayerUnlocks(queryExecutor, uuid));
     }
 
     @Contract(pure = true)
     public static @NotNull Set<@NotNull AchievementData> getChildAchievements(@NotNull QueryExecutor queryExecutor, @NotNull Key key) {
         try {
-            return queryExecutor.query("SELECT * FROM `achievements` WHERE `key` LIKE ?", ps -> {
+            return queryExecutor.query(ACHIEVEMENT_SELECT + " WHERE a.`key` LIKE ?", ps -> {
                 ps.setString(1, key + "/%%");
                 try (ResultSet rs = ps.executeQuery()) {
                     Set<AchievementData> set = new HashSet<>();
                     while (rs.next()) {
-                        set.add(new AchievementData(
-                                rs.getLong("id"),
-                                Key.key(rs.getString("key")),
-                                rs.getLong("count"),
-                                rs.getInt("point"),
-                                AchievementHideFlags.values()[rs.getInt("hidden")],
-                                MagicConstantBitField.of(AchievementFlags.class, rs.getInt("flags"))
-                        ));
+                        set.add(readAchievement(rs));
                     }
                     return set;
                 }
@@ -306,9 +363,8 @@ public class DataProvider {
     @Contract(pure = true)
     public static int getUnlockedPlayerCount(@NotNull QueryExecutor queryExecutor, long achievementId) {
         try {
-            return queryExecutor.query("SELECT COUNT(*) FROM `player_achievements` WHERE `achievement_id` = ? AND `count` >= (SELECT `count` FROM `achievements` WHERE `id` = ?)", ps -> {
+            return queryExecutor.query("SELECT COUNT(*) FROM `player_unlocks` WHERE `achievement_id` = ?", ps -> {
                 ps.setLong(1, achievementId);
-                ps.setLong(2, achievementId);
                 try (ResultSet rs = ps.executeQuery()) {
                     if (rs.next()) {
                         return rs.getInt(1);
@@ -326,9 +382,8 @@ public class DataProvider {
     public static @NotNull List<Map.Entry<Key, Long>> getUnlockedPlayerCounts(@NotNull QueryExecutor queryExecutor) {
         List<Map.Entry<Key, Long>> list = new ArrayList<>();
         try {
-            queryExecutor.queryVoid("SELECT achievements.key, COUNT(*) FROM player_achievements " +
-                    "LEFT JOIN achievements ON achievements.id = player_achievements.achievement_id " +
-                    "WHERE player_achievements.count >= achievements.count GROUP BY achievement_id", ps -> {
+            queryExecutor.queryVoid("SELECT a.`key`, COUNT(*) FROM `player_unlocks` pu " +
+                    "JOIN `achievements` a ON a.`id` = pu.`achievement_id` GROUP BY a.`id`, a.`key`", ps -> {
                 try (ResultSet rs = ps.executeQuery()) {
                     while (rs.next()) {
                         list.add(new AbstractMap.SimpleImmutableEntry<>(Key.key(rs.getString(1)), rs.getLong(2)));

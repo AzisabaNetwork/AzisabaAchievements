@@ -6,32 +6,33 @@ import net.azisaba.azisabaachievements.api.network.packet.PacketCommonAchievemen
 import net.azisaba.azisabaachievements.api.network.packet.PacketCommonProxyLeaderChanged;
 import net.azisaba.azisabaachievements.api.network.packet.PacketCommonProxyLeaderLeave;
 import net.azisaba.azisabaachievements.api.network.packet.PacketProxyAddAchievementTranslation;
-import net.azisaba.azisabaachievements.api.network.packet.PacketProxyCreateAchievement;
 import net.azisaba.azisabaachievements.api.network.packet.PacketProxyClaimRewards;
 import net.azisaba.azisabaachievements.api.network.packet.PacketProxyCompleteRewardDelivery;
+import net.azisaba.azisabaachievements.api.network.packet.PacketProxyCreateAchievement;
+import net.azisaba.azisabaachievements.api.network.packet.PacketProxyCreateStat;
 import net.azisaba.azisabaachievements.api.network.packet.PacketProxyFetchAchievement;
-import net.azisaba.azisabaachievements.api.network.packet.PacketProxyProgressAchievement;
 import net.azisaba.azisabaachievements.api.network.packet.PacketProxyRequestData;
 import net.azisaba.azisabaachievements.api.network.packet.PacketProxyRequestPlayerData;
-import net.azisaba.azisabaachievements.api.network.packet.PacketProxyRequestProgress;
-import net.azisaba.azisabaachievements.api.network.packet.PacketProxySetAchievementProgress;
 import net.azisaba.azisabaachievements.api.network.packet.PacketProxyUnlockAchievements;
+import net.azisaba.azisabaachievements.api.network.packet.PacketProxyUpdateStat;
 import net.azisaba.azisabaachievements.api.network.packet.PacketServerAddAchievementTranslation;
 import net.azisaba.azisabaachievements.api.network.packet.PacketServerCreateAchievementCallback;
+import net.azisaba.azisabaachievements.api.network.packet.PacketServerCreateStatCallback;
 import net.azisaba.azisabaachievements.api.network.packet.PacketServerDataResult;
 import net.azisaba.azisabaachievements.api.network.packet.PacketServerFetchAchievementCallback;
 import net.azisaba.azisabaachievements.api.network.packet.PacketServerPlayerData;
-import net.azisaba.azisabaachievements.api.network.packet.PacketServerProgressAchievementCallback;
-import net.azisaba.azisabaachievements.api.network.packet.PacketServerProgressResult;
+import net.azisaba.azisabaachievements.api.network.packet.PacketServerPlayerUpdated;
 import net.azisaba.azisabaachievements.api.network.packet.PacketServerRewardAvailable;
 import net.azisaba.azisabaachievements.api.network.packet.PacketServerRewardDeliveries;
+import net.azisaba.azisabaachievements.api.network.packet.PacketServerUnlockAchievementsCallback;
+import net.azisaba.azisabaachievements.api.network.packet.PacketServerUpdateStatCallback;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.function.Function;
 
 public interface PacketRegistry {
-    int PROTOCOL_ID = 2;
+    int PROTOCOL_ID = 3;
 
     default void registerCommonPackets() {
         Logger.getCurrentLogger().info("Protocol ID is " + PROTOCOL_ID);
@@ -44,26 +45,27 @@ public interface PacketRegistry {
         registerPacket(PacketProxyRequestData.class, PacketProxyRequestData::new);
         registerPacket(PacketProxyCreateAchievement.class, PacketProxyCreateAchievement::new);
         registerPacket(PacketProxyFetchAchievement.class, PacketProxyFetchAchievement::new);
-        registerPacket(PacketProxyProgressAchievement.class, PacketProxyProgressAchievement::new);
         registerPacket(PacketProxyRequestPlayerData.class, PacketProxyRequestPlayerData::new);
         registerPacket(PacketProxyAddAchievementTranslation.class, PacketProxyAddAchievementTranslation::new);
         registerPacket(PacketProxyClaimRewards.class, PacketProxyClaimRewards::new);
         registerPacket(PacketProxyCompleteRewardDelivery.class, PacketProxyCompleteRewardDelivery::new);
         registerPacket(PacketProxyUnlockAchievements.class, PacketProxyUnlockAchievements::new);
-        registerPacket(PacketProxyRequestProgress.class, PacketProxyRequestProgress::new);
-        registerPacket(PacketProxySetAchievementProgress.class, PacketProxySetAchievementProgress::new);
+        registerPacket(PacketProxyCreateStat.class, PacketProxyCreateStat::new);
+        registerPacket(PacketProxyUpdateStat.class, PacketProxyUpdateStat::new);
     }
 
     default void registerServerBoundPackets() {
         registerPacket(PacketServerDataResult.class, PacketServerDataResult::new);
         registerPacket(PacketServerCreateAchievementCallback.class, PacketServerCreateAchievementCallback::new);
         registerPacket(PacketServerFetchAchievementCallback.class, PacketServerFetchAchievementCallback::new);
-        registerPacket(PacketServerProgressAchievementCallback.class, PacketServerProgressAchievementCallback::new);
         registerPacket(PacketServerPlayerData.class, PacketServerPlayerData::new);
         registerPacket(PacketServerAddAchievementTranslation.class, PacketServerAddAchievementTranslation::new);
         registerPacket(PacketServerRewardAvailable.class, PacketServerRewardAvailable::new);
         registerPacket(PacketServerRewardDeliveries.class, PacketServerRewardDeliveries::new);
-        registerPacket(PacketServerProgressResult.class, PacketServerProgressResult::new);
+        registerPacket(PacketServerCreateStatCallback.class, PacketServerCreateStatCallback::new);
+        registerPacket(PacketServerUpdateStatCallback.class, PacketServerUpdateStatCallback::new);
+        registerPacket(PacketServerUnlockAchievementsCallback.class, PacketServerUnlockAchievementsCallback::new);
+        registerPacket(PacketServerPlayerUpdated.class, PacketServerPlayerUpdated::new);
     }
 
     /**

@@ -1,28 +1,24 @@
 package net.azisaba.azisabaachievements.spigot.event;
 
-import net.azisaba.azisabaachievements.api.achievement.PlayerAchievementData;
+import net.azisaba.azisabaachievements.api.achievement.PlayerProgress;
 import org.bukkit.event.HandlerList;
 import org.jetbrains.annotations.Contract;
 import org.jetbrains.annotations.NotNull;
 
-import java.util.Collection;
-
 /**
- * Fired when the player data of one or more players is received.
- * @see net.azisaba.azisabaachievements.api.network.packet.PacketProxyRequestPlayerData
- * @see net.azisaba.azisabaachievements.api.network.packet.PacketServerPlayerData
+ * Fired after the stats and unlocked achievements of a player are synced.
  */
 public final class PlayerDataUpdatedEvent extends AsyncEvent {
     private static final HandlerList HANDLER_LIST = new HandlerList();
-    private final Collection<PlayerAchievementData> playerAchievementData;
+    private final PlayerProgress progress;
 
-    public PlayerDataUpdatedEvent(@NotNull Collection<@NotNull PlayerAchievementData> playerAchievementData) {
-        this.playerAchievementData = playerAchievementData;
+    public PlayerDataUpdatedEvent(@NotNull PlayerProgress progress) {
+        this.progress = progress;
     }
 
     @Contract(pure = true)
-    public @NotNull Collection<@NotNull PlayerAchievementData> getPlayerAchievementData() {
-        return playerAchievementData;
+    public @NotNull PlayerProgress getProgress() {
+        return progress;
     }
 
     @Contract(pure = true)

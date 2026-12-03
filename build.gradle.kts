@@ -9,7 +9,7 @@ plugins {
 
 allprojects {
     group = "net.azisaba.azisabaachievements"
-    version = "1.2.1-SNAPSHOT"
+    version = "2.0.0-SNAPSHOT"
 
     apply {
         plugin("java")

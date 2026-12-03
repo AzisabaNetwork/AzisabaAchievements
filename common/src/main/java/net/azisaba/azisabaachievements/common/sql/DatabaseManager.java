@@ -10,6 +10,7 @@ import org.jetbrains.annotations.NotNull;
 
 import java.sql.Connection;
 import java.sql.PreparedStatement;
+import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
 
@@ -29,14 +30,22 @@ public final class DatabaseManager implements QueryExecutor {
                     "  `name` VARCHAR(32) NOT NULL," + // username
                     "  PRIMARY KEY (`id`)" +
                     ") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci");
+            statement.executeUpdate("CREATE TABLE IF NOT EXISTS `stats` (" +
+                    "  `id` BIGINT NOT NULL AUTO_INCREMENT," + // internal id
+                    "  `key` VARCHAR(255) NOT NULL UNIQUE," + // stat key
+                    "  `type` VARCHAR(16) NOT NULL," + // see StatType
+                    "  PRIMARY KEY (`id`)" +
+                    ") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci");
             statement.executeUpdate("CREATE TABLE IF NOT EXISTS `achievements` (" +
                     "  `id` BIGINT NOT NULL AUTO_INCREMENT," + // internal id
                     "  `key` VARCHAR(255) NOT NULL UNIQUE," + // achievement key
-                    "  `count` BIGINT NOT NULL," + // achievement count required to actually "achieve"
+                    "  `stat_id` BIGINT NULL," + // -> stats.id; null if the achievement is only unlocked directly
+                    "  `threshold` BIGINT NOT NULL DEFAULT 0," + // compared with the stat value (see StatType)
                     "  `point` INT NOT NULL," + // achievement point
                     "  `hidden` TINYINT(1) NOT NULL DEFAULT 0," + // see AchievementHideFlags
                     "  `flags` INT NOT NULL DEFAULT 0," + // see AchievementFlags
-                    "  PRIMARY KEY (`id`)" +
+                    "  PRIMARY KEY (`id`)," +
+                    "  CONSTRAINT `achievements_stat_fk` FOREIGN KEY (`stat_id`) REFERENCES `stats` (`id`)" +
                     ") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci");
             statement.executeUpdate("CREATE TABLE IF NOT EXISTS `achievement_translations` (" +
                     "  `id` BIGINT NOT NULL," + // achievement id
@@ -46,13 +55,24 @@ public final class DatabaseManager implements QueryExecutor {
                     "  PRIMARY KEY (`id`, `lang`)," +
                     "  FOREIGN KEY (`id`) REFERENCES `achievements` (`id`)" +
                     ") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci");
-            statement.executeUpdate("CREATE TABLE IF NOT EXISTS `player_achievements` (" +
+            statement.executeUpdate("CREATE TABLE IF NOT EXISTS `player_stats` (" +
+                    "  `player_id` VARCHAR(36) NOT NULL," + // -> players.id
+                    "  `stat_id` BIGINT NOT NULL," + // -> stats.id
+                    "  `value` BIGINT NOT NULL," + // a missing row means "not recorded"
+                    "  `updated_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP," +
+                    "  PRIMARY KEY (`player_id`, `stat_id`)," +
+                    "  INDEX `player_stats_stat_idx` (`stat_id`)," +
+                    "  FOREIGN KEY (`player_id`) REFERENCES `players` (`id`)," +
+                    "  FOREIGN KEY (`stat_id`) REFERENCES `stats` (`id`) ON DELETE CASCADE" +
+                    ") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci");
+            statement.executeUpdate("CREATE TABLE IF NOT EXISTS `player_unlocks` (" +
                     "  `player_id` VARCHAR(36) NOT NULL," + // -> players.id
                     "  `achievement_id` BIGINT NOT NULL," + // -> achievements.id
-                    "  `count` BIGINT NOT NULL," +
+                    "  `unlocked_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP," +
                     "  PRIMARY KEY (`player_id`, `achievement_id`)," +
+                    "  INDEX `player_unlocks_achievement_idx` (`achievement_id`)," +
                     "  FOREIGN KEY (`player_id`) REFERENCES `players` (`id`)," +
-                    "  FOREIGN KEY (`achievement_id`) REFERENCES `achievements` (`id`)" +
+                    "  FOREIGN KEY (`achievement_id`) REFERENCES `achievements` (`id`) ON DELETE CASCADE" +
                     ") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci");
             statement.executeUpdate("CREATE TABLE IF NOT EXISTS `achievement_rewards` (" +
                     "  `id` BIGINT NOT NULL AUTO_INCREMENT," +
@@ -87,6 +107,60 @@ public final class DatabaseManager implements QueryExecutor {
                     "  INDEX `achievement_reward_delivery_pending` (`player_id`, `target_server`, `status`)" +
                     ") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci");
         });
+        migrateLegacyProgress();
+    }
+
+    /**
+     * Migrates the 1.x schema, where each achievement had its own counter in {@code player_achievements} and the
+     * required count in {@code achievements.count}. Every non-category achievement gets a counter stat with the same
+     * key (threshold = old count), the stored counts become stat values, and counts that reached the required count
+     * become unlocks. Each step is idempotent, so a migration interrupted halfway is resumed on the next start.
+     */
+    @SuppressWarnings("SqlNoDataSourceInspection")
+    private void migrateLegacyProgress() throws SQLException {
+        use(connection -> {
+            try (Statement statement = connection.createStatement()) {
+                if (hasColumn(connection, "achievements", "count")) {
+                    if (!hasColumn(connection, "achievements", "stat_id")) {
+                        statement.executeUpdate("ALTER TABLE `achievements` " +
+                                "ADD COLUMN `stat_id` BIGINT NULL AFTER `key`, " +
+                                "ADD COLUMN `threshold` BIGINT NOT NULL DEFAULT 0 AFTER `stat_id`");
+                    }
+                    statement.executeUpdate("INSERT IGNORE INTO `stats` (`key`, `type`) " +
+                            "SELECT `key`, 'COUNTER' FROM `achievements` WHERE (`flags` & 1) = 0");
+                    statement.executeUpdate("UPDATE `achievements` a JOIN `stats` s ON s.`key` = a.`key` " +
+                            "SET a.`stat_id` = s.`id`, a.`threshold` = a.`count` " +
+                            "WHERE a.`stat_id` IS NULL AND (a.`flags` & 1) = 0");
+                    if (hasTable(connection, "player_achievements")) {
+                        statement.executeUpdate("INSERT IGNORE INTO `player_stats` (`player_id`, `stat_id`, `value`) " +
+                                "SELECT pa.`player_id`, a.`stat_id`, pa.`count` FROM `player_achievements` pa " +
+                                "JOIN `achievements` a ON a.`id` = pa.`achievement_id` " +
+                                "WHERE a.`stat_id` IS NOT NULL AND pa.`count` <> 0");
+                        statement.executeUpdate("INSERT IGNORE INTO `player_unlocks` (`player_id`, `achievement_id`) " +
+                                "SELECT pa.`player_id`, pa.`achievement_id` FROM `player_achievements` pa " +
+                                "JOIN `achievements` a ON a.`id` = pa.`achievement_id` " +
+                                "WHERE (a.`flags` & 1) = 0 AND pa.`count` >= a.`count`");
+                    }
+                    statement.executeUpdate("ALTER TABLE `achievements` DROP COLUMN `count`, " +
+                            "ADD CONSTRAINT `achievements_stat_fk` FOREIGN KEY (`stat_id`) REFERENCES `stats` (`id`)");
+                }
+                if (hasTable(connection, "player_achievements")) {
+                    statement.executeUpdate("DROP TABLE `player_achievements`");
+                }
+            }
+        });
+    }
+
+    private static boolean hasColumn(@NotNull Connection connection, @NotNull String table, @NotNull String column) throws SQLException {
+        try (ResultSet rs = connection.getMetaData().getColumns(connection.getCatalog(), null, table, column)) {
+            return rs.next();
+        }
+    }
+
+    private static boolean hasTable(@NotNull Connection connection, @NotNull String table) throws SQLException {
+        try (ResultSet rs = connection.getMetaData().getTables(connection.getCatalog(), null, table, new String[]{"TABLE"})) {
+            return rs.next();
+        }
     }
 
     @NotNull

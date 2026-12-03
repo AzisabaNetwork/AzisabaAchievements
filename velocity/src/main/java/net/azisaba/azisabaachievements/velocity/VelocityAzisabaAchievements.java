@@ -15,7 +15,7 @@ public class VelocityAzisabaAchievements extends AbstractAzisabaAchievements {
     public VelocityAzisabaAchievements(@NotNull VelocityPlugin plugin) {
         super(Logger.createByProxy(plugin.getLogger()), plugin, plugin.getJedisBox().getPubSubHandler());
         this.scheduler = new VelocityTaskScheduler(plugin);
-        this.achievementManager = new VelocityAchievementManager(plugin.getDatabaseManager(), scheduler);
+        this.achievementManager = new VelocityAchievementManager(plugin.getDatabaseManager(), plugin.getRewardService(), scheduler);
     }
 
     @NotNull

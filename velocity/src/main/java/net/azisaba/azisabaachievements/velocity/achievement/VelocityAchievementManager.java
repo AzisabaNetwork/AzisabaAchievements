@@ -4,24 +4,30 @@ import net.azisaba.azisabaachievements.api.AzisabaAchievementsProvider;
 import net.azisaba.azisabaachievements.api.Key;
 import net.azisaba.azisabaachievements.api.Logger;
 import net.azisaba.azisabaachievements.api.achievement.AchievementData;
-import net.azisaba.azisabaachievements.api.achievement.AchievementFlags;
-import net.azisaba.azisabaachievements.api.achievement.AchievementHideFlags;
 import net.azisaba.azisabaachievements.api.achievement.AchievementManager;
 import net.azisaba.azisabaachievements.api.achievement.AchievementTranslationData;
+import net.azisaba.azisabaachievements.api.achievement.StatData;
+import net.azisaba.azisabaachievements.api.achievement.StatOperation;
+import net.azisaba.azisabaachievements.api.achievement.StatType;
 import net.azisaba.azisabaachievements.api.network.packet.PacketServerDataResult;
+import net.azisaba.azisabaachievements.api.network.packet.PacketServerPlayerUpdated;
 import net.azisaba.azisabaachievements.api.scheduler.TaskScheduler;
-import net.azisaba.azisabaachievements.api.util.MagicConstantBitField;
 import net.azisaba.azisabaachievements.common.sql.DataProvider;
+import net.azisaba.azisabaachievements.common.sql.DatabaseManager;
+import net.azisaba.azisabaachievements.common.sql.ProgressStore;
 import net.azisaba.azisabaachievements.common.util.QueryExecutor;
+import net.azisaba.azisabaachievements.velocity.reward.RewardService;
 import org.jetbrains.annotations.NotNull;
+import org.jetbrains.annotations.Nullable;
 
-import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.Callable;
 import java.util.concurrent.CompletableFuture;
 
 public class VelocityAchievementManager implements AchievementManager {
@@ -29,72 +35,92 @@ public class VelocityAchievementManager implements AchievementManager {
         AzisabaAchievementsProvider.get()
                 .getScheduler()
                 .builder(() -> {
+                    Set<StatData> stats = DataProvider.getAllStats(queryExecutor);
                     Set<AchievementData> achievements = DataProvider.getAllAchievements(queryExecutor);
                     Set<AchievementTranslationData> translations = DataProvider.getAllTranslations(queryExecutor);
                     List<Map.Entry<Key, Long>> unlockedCounts = DataProvider.getUnlockedPlayerCounts(queryExecutor);
                     int playerCount = DataProvider.getPlayerCount(queryExecutor);
                     AzisabaAchievementsProvider.get().getPacketSender().sendPacket(
-                            new PacketServerDataResult(achievements, translations, unlockedCounts, playerCount));
+                            new PacketServerDataResult(stats, achievements, translations, unlockedCounts, playerCount));
                 }).async().schedule();
     }
 
-    private final QueryExecutor queryExecutor;
+    private final DatabaseManager queryExecutor;
+    private final RewardService rewardService;
     private final TaskScheduler scheduler;
 
-    public VelocityAchievementManager(@NotNull QueryExecutor queryExecutor, @NotNull TaskScheduler scheduler) {
+    public VelocityAchievementManager(
+            @NotNull DatabaseManager queryExecutor,
+            @NotNull RewardService rewardService,
+            @NotNull TaskScheduler scheduler
+    ) {
         this.queryExecutor = queryExecutor;
+        this.rewardService = rewardService;
         this.scheduler = scheduler;
     }
 
-    @Override
-    public @NotNull CompletableFuture<AchievementData> createAchievement(@NotNull Key key, long count, int point) {
-        CompletableFuture<AchievementData> future = new CompletableFuture<>();
+    private <T> @NotNull CompletableFuture<T> supplyAsync(@NotNull Callable<T> callable) {
+        CompletableFuture<T> future = new CompletableFuture<>();
         scheduler.builder(() -> {
             try {
-                queryExecutor.queryVoid("INSERT INTO `achievements` (`key`, `count`, `point`) VALUES (?, ?, ?)", ps -> {
-                    ps.setString(1, key.toString());
-                    ps.setLong(2, count);
-                    ps.setInt(3, point);
-                    ps.executeUpdate();
-                    try (ResultSet generatedKeys = ps.getGeneratedKeys()) {
-                        if (generatedKeys.next()) {
-                            long id = generatedKeys.getLong(1);
-                            future.complete(new AchievementData(id, key, count, point, AchievementHideFlags.NEVER, MagicConstantBitField.of(AchievementFlags.class, 0)));
-                        } else {
-                            future.completeExceptionally(new IllegalStateException("Failed to create achievement"));
-                        }
-                    }
-                });
+                future.complete(callable.call());
             } catch (Throwable t) {
                 future.completeExceptionally(t);
             }
         }).async().schedule();
         return future;
+    }
+
+    @Override
+    public @NotNull CompletableFuture<AchievementData> createAchievement(@NotNull Key key, @Nullable Key stat, long threshold, int point) {
+        return supplyAsync(() -> ProgressStore.createAchievement(queryExecutor, key, stat, threshold, point));
     }
 
     @Override
     public @NotNull CompletableFuture<@NotNull Optional<AchievementData>> getAchievement(@NotNull Key key) {
-        CompletableFuture<Optional<AchievementData>> future = new CompletableFuture<>();
-        scheduler.builder(() -> {
-            try {
-                future.complete(Optional.ofNullable(DataProvider.getAchievementByKey(queryExecutor, key)));
-            } catch (Throwable t) {
-                future.completeExceptionally(t);
+        return supplyAsync(() -> Optional.ofNullable(DataProvider.getAchievementByKey(queryExecutor, key)));
+    }
+
+    @Override
+    public @NotNull CompletableFuture<@NotNull StatData> createStat(@NotNull Key key, @NotNull StatType type) {
+        return supplyAsync(() -> ProgressStore.createStat(queryExecutor, key, type));
+    }
+
+    @Override
+    public @NotNull CompletableFuture<@NotNull Optional<StatData>> getStat(@NotNull Key key) {
+        return supplyAsync(() -> Optional.ofNullable(DataProvider.getStatByKey(queryExecutor, key)));
+    }
+
+    /**
+     * Updates the value stored in the database, then asks servers where the player is online to re-sync the player.
+     * Unlocks are evaluated by those servers (or at the next login).
+     */
+    @Override
+    public @NotNull CompletableFuture<Void> updateStat(@NotNull UUID uuid, @NotNull Key stat, @NotNull StatOperation operation, long value) {
+        return supplyAsync(() -> {
+            ProgressStore.updateStat(queryExecutor, uuid, stat, operation, value);
+            AzisabaAchievementsProvider.get().getPacketSender().sendPacket(new PacketServerPlayerUpdated(uuid));
+            return null;
+        });
+    }
+
+    /**
+     * Unlocks an achievement directly. Rewards targeting {@code @origin} are skipped because there is no origin server.
+     */
+    @Override
+    public @NotNull CompletableFuture<Boolean> unlockAchievement(@NotNull UUID uuid, @NotNull Key key) {
+        return supplyAsync(() -> {
+            AchievementData achievement = DataProvider.getAchievementByKey(queryExecutor, key);
+            if (achievement == null) {
+                throw new IllegalArgumentException("Achievement does not exist: " + key);
             }
-        }).async().schedule();
-        return future;
-    }
-
-    @Override
-    public @NotNull CompletableFuture<Boolean> progressAchievement(@NotNull UUID uuid, @NotNull Key key, long count) {
-        return CompletableFuture.failedFuture(
-                new UnsupportedOperationException("Progress is managed by an external ProgressProvider"));
-    }
-
-    @Override
-    public @NotNull CompletableFuture<Boolean> setAchievementProgress(@NotNull UUID uuid, @NotNull Key key, long count) {
-        return CompletableFuture.failedFuture(
-                new UnsupportedOperationException("Progress is managed by an external ProgressProvider"));
+            if (!achievement.isObtainable()) {
+                throw new IllegalArgumentException("Achievement is not obtainable: " + key);
+            }
+            List<RewardService.UnlockResult> results = rewardService.unlock(uuid, Collections.singleton(key), "");
+            RewardService.notifyUnlocked(uuid, results);
+            return !results.isEmpty();
+        });
     }
 
     @Override
@@ -114,7 +140,7 @@ public class VelocityAchievementManager implements AchievementManager {
     public void deleteAchievementBlocking(@NotNull Key key) {
         long id = DataProvider.getAchievementIdByKey(queryExecutor, key);
         try {
-            queryExecutor.queryVoid("DELETE FROM `player_achievements` WHERE `achievement_id` = ?", ps -> {
+            queryExecutor.queryVoid("DELETE FROM `player_unlocks` WHERE `achievement_id` = ?", ps -> {
                 ps.setLong(1, id);
                 ps.executeUpdate();
             });

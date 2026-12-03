@@ -12,15 +12,19 @@ import java.util.List;
 import java.util.UUID;
 
 /**
- * Sent from a Spigot server to the proxy when external progress has met the unlock criteria.
+ * Sent from a Spigot server to the proxy to record achievements as unlocked (because their stat condition is met, or
+ * because they were unlocked directly). Already unlocked achievements are skipped.
+ * @see PacketServerUnlockAchievementsCallback
  */
 public class PacketProxyUnlockAchievements extends Packet<ProxyPacketListener> {
+    private final UUID seq;
     private final UUID playerId;
     private final String originServerId;
     private final List<Key> keys;
 
     public PacketProxyUnlockAchievements(@NotNull PacketByteBuf buf) {
         super(buf);
+        this.seq = buf.readUUID();
         this.playerId = buf.readUUID();
         this.originServerId = buf.readString();
         this.keys = buf.readCollection(ArrayList::new, PacketByteBuf::readKey);
@@ -32,6 +36,7 @@ public class PacketProxyUnlockAchievements extends Packet<ProxyPacketListener> {
             @NotNull Collection<Key> keys
     ) {
         super(PacketByteBuf.EMPTY);
+        this.seq = UUID.randomUUID();
         this.playerId = playerId;
         this.originServerId = originServerId;
         this.keys = new ArrayList<>(keys);
@@ -39,6 +44,7 @@ public class PacketProxyUnlockAchievements extends Packet<ProxyPacketListener> {
 
     @Override
     public void write(@NotNull PacketByteBuf buf) {
+        buf.writeUUID(seq);
         buf.writeUUID(playerId);
         buf.writeString(originServerId);
         buf.writeCollection(keys, (key, b) -> b.writeKey(key));
@@ -47,6 +53,10 @@ public class PacketProxyUnlockAchievements extends Packet<ProxyPacketListener> {
     @Override
     public void handle(@NotNull ProxyPacketListener packetListener) {
         packetListener.handle(this);
+    }
+
+    public @NotNull UUID getSeq() {
+        return seq;
     }
 
     public @NotNull UUID getPlayerId() {

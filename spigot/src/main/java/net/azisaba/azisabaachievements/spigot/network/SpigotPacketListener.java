@@ -2,24 +2,24 @@ package net.azisaba.azisabaachievements.spigot.network;
 
 import net.azisaba.azisabaachievements.api.AzisabaAchievementsProvider;
 import net.azisaba.azisabaachievements.api.achievement.AchievementData;
-import net.azisaba.azisabaachievements.api.achievement.PlayerAchievementData;
 import net.azisaba.azisabaachievements.api.network.ServerPacketListener;
 import net.azisaba.azisabaachievements.api.network.packet.PacketCommonAchievementUnlocked;
 import net.azisaba.azisabaachievements.api.network.packet.PacketServerAddAchievementTranslation;
 import net.azisaba.azisabaachievements.api.network.packet.PacketServerCreateAchievementCallback;
+import net.azisaba.azisabaachievements.api.network.packet.PacketServerCreateStatCallback;
 import net.azisaba.azisabaachievements.api.network.packet.PacketServerDataResult;
 import net.azisaba.azisabaachievements.api.network.packet.PacketServerFetchAchievementCallback;
 import net.azisaba.azisabaachievements.api.network.packet.PacketServerPlayerData;
-import net.azisaba.azisabaachievements.api.network.packet.PacketServerProgressAchievementCallback;
-import net.azisaba.azisabaachievements.api.network.packet.PacketServerProgressResult;
+import net.azisaba.azisabaachievements.api.network.packet.PacketServerPlayerUpdated;
 import net.azisaba.azisabaachievements.api.network.packet.PacketServerRewardAvailable;
 import net.azisaba.azisabaachievements.api.network.packet.PacketServerRewardDeliveries;
+import net.azisaba.azisabaachievements.api.network.packet.PacketServerUnlockAchievementsCallback;
+import net.azisaba.azisabaachievements.api.network.packet.PacketServerUpdateStatCallback;
 import net.azisaba.azisabaachievements.spigot.achievement.SpigotAchievementManager;
 import net.azisaba.azisabaachievements.spigot.data.AchievementDataCache;
 import net.azisaba.azisabaachievements.spigot.data.TranslatedAchievement;
 import net.azisaba.azisabaachievements.spigot.event.AchievementUnlockedEvent;
 import net.azisaba.azisabaachievements.spigot.event.AsyncEvent;
-import net.azisaba.azisabaachievements.spigot.event.PlayerDataUpdatedEvent;
 import net.azisaba.azisabaachievements.spigot.plugin.SpigotPlugin;
 import org.jetbrains.annotations.NotNull;
 import org.bukkit.Bukkit;
@@ -37,6 +37,7 @@ public class SpigotPacketListener implements ServerPacketListener {
 
     @Override
     public void handle(@NotNull PacketCommonAchievementUnlocked packet) {
+        plugin.getAchievementDataCache().addUnlocked(packet.getPlayerUniqueId(), packet.getAchievement().getKey());
         AsyncEvent.call(new AchievementUnlockedEvent(packet.getPlayerUniqueId(), packet.getAchievement()));
     }
 
@@ -101,13 +102,31 @@ public class SpigotPacketListener implements ServerPacketListener {
     }
 
     @Override
-    public void handle(@NotNull PacketServerProgressAchievementCallback packet) {
-        plugin.getDatabaseProgressProvider().complete(packet);
+    public void handle(@NotNull PacketServerCreateStatCallback packet) {
+        plugin.getProxyRequests().complete(packet.getSeq(), packet.getResult());
     }
 
     @Override
-    public void handle(@NotNull PacketServerProgressResult packet) {
-        plugin.getDatabaseProgressProvider().complete(packet);
+    public void handle(@NotNull PacketServerUpdateStatCallback packet) {
+        plugin.getProxyRequests().complete(packet.getSeq(), packet.getResult());
+    }
+
+    @Override
+    public void handle(@NotNull PacketServerUnlockAchievementsCallback packet) {
+        plugin.getProxyRequests().complete(packet.getSeq(), packet.getResult());
+    }
+
+    @Override
+    public void handle(@NotNull PacketServerPlayerData packet) {
+        plugin.getProxyRequests().complete(packet.getSeq(), packet.getResult());
+    }
+
+    @Override
+    public void handle(@NotNull PacketServerPlayerUpdated packet) {
+        if (Bukkit.getPlayer(packet.getPlayerId()) == null) {
+            return;
+        }
+        plugin.getProgressSynchronizer().syncAsync(packet.getPlayerId());
     }
 
     @Override
@@ -115,16 +134,6 @@ public class SpigotPacketListener implements ServerPacketListener {
         AchievementDataCache cache = plugin.getAchievementDataCache();
         TranslatedAchievement achievement = cache.getAchievement(packet.getData().getAchievementKey());
         achievement.addTranslation(packet.getData());
-    }
-
-    @Override
-    public void handle(@NotNull PacketServerPlayerData packet) {
-        AsyncEvent.call(new PlayerDataUpdatedEvent(packet.getData()));
-        AchievementDataCache cache = plugin.getAchievementDataCache();
-        cache.setPlayerCount(packet.getPlayerCount());
-        for (PlayerAchievementData data : packet.getData()) {
-            cache.add(data);
-        }
     }
 
     @Override

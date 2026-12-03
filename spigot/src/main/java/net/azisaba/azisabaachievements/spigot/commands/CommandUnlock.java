@@ -4,50 +4,44 @@ import net.azisaba.azisabaachievements.api.AzisabaAchievementsProvider;
 import net.azisaba.azisabaachievements.api.Key;
 import net.azisaba.azisabaachievements.spigot.command.Command;
 import net.azisaba.azisabaachievements.spigot.data.AchievementDataCache;
-import org.bukkit.Bukkit;
 import org.bukkit.ChatColor;
 import org.bukkit.command.CommandSender;
-import org.bukkit.entity.Player;
 import org.intellij.lang.annotations.Subst;
 import org.jetbrains.annotations.NotNull;
 
 import java.util.List;
 import java.util.UUID;
 
-public class CommandProgress implements Command {
+public class CommandUnlock implements Command {
     private final AchievementDataCache achievementDataCache;
 
-    public CommandProgress(@NotNull AchievementDataCache achievementDataCache) {
+    public CommandUnlock(@NotNull AchievementDataCache achievementDataCache) {
         this.achievementDataCache = achievementDataCache;
     }
 
     @Override
-    public void execute(@NotNull CommandSender sender, @Subst("minecraft") @NotNull String @NotNull [] args) {
-        if (args.length < 3) {
+    public void execute(@NotNull CommandSender sender, @NotNull String @NotNull [] args) {
+        if (args.length < 2) {
             sender.sendMessage(ChatColor.RED + "Usage: " + getFullUsage());
             return;
         }
-        UUID uuid;
-        Player player = Bukkit.getPlayerExact(args[0]);
-        if (player != null) {
-            uuid = player.getUniqueId();
-        } else {
-            try {
-                uuid = UUID.fromString(args[0]);
-            } catch (IllegalArgumentException e) {
-                sender.sendMessage(ChatColor.RED + "Invalid player name or UUID: " + args[0]);
-                return;
-            }
+        UUID uuid = Command.resolvePlayer(sender, args[0]);
+        if (uuid == null) {
+            return;
         }
-        Key key = Key.key(args[1]);
-        long count = Long.parseLong(args[2]);
-        AzisabaAchievementsProvider.get().getAchievementManager().progressAchievement(uuid, key, count)
-                .whenComplete((data, throwable) -> {
+        @Subst("minecraft:foo") String achievementKey = args[1];
+        Key key = Key.key(achievementKey);
+        AzisabaAchievementsProvider.get().getAchievementManager().unlockAchievement(uuid, key)
+                .whenComplete((unlocked, throwable) -> {
                     if (throwable != null) {
-                        sender.sendMessage(ChatColor.RED + "Failed to progress achievement: " + throwable.getMessage());
+                        sender.sendMessage(ChatColor.RED + "Failed to unlock achievement: " + Command.errorMessage(throwable));
                         return;
                     }
-                    sender.sendMessage(ChatColor.GREEN + "Successfully progressed achievement: " + key);
+                    if (unlocked) {
+                        sender.sendMessage(ChatColor.GREEN + "Unlocked " + key + " for " + args[0]);
+                    } else {
+                        sender.sendMessage(ChatColor.YELLOW + args[0] + " has already unlocked " + key);
+                    }
                 });
     }
 
@@ -64,16 +58,16 @@ public class CommandProgress implements Command {
 
     @Override
     public @NotNull String getName() {
-        return "progress";
+        return "unlock";
     }
 
     @Override
     public @NotNull String getDescription() {
-        return "Updates the progress of an achievement.";
+        return "Unlocks an achievement directly, regardless of its stat condition.";
     }
 
     @Override
     public @NotNull String getUsage() {
-        return "<player> <achievement key> <count>";
+        return "<player> <achievement key>";
     }
 }

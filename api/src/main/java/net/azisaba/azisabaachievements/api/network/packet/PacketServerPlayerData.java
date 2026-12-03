@@ -1,39 +1,39 @@
 package net.azisaba.azisabaachievements.api.network.packet;
 
-import net.azisaba.azisabaachievements.api.achievement.PlayerAchievementData;
+import net.azisaba.azisabaachievements.api.achievement.PlayerProgress;
 import net.azisaba.azisabaachievements.api.network.Packet;
 import net.azisaba.azisabaachievements.api.network.PacketByteBuf;
 import net.azisaba.azisabaachievements.api.network.ServerPacketListener;
+import net.azisaba.azisabaachievements.api.util.Either;
 import org.jetbrains.annotations.NotNull;
 
-import java.util.ArrayList;
-import java.util.Collection;
-import java.util.List;
+import java.util.UUID;
 
 /**
- * This packet is sent from proxy to server to send the updated achievement progression data of a player.
+ * This packet is sent from proxy to server to return the stat values stored in the database and the unlocked
+ * achievements of a player.
  * @see PacketProxyRequestPlayerData
  */
 public class PacketServerPlayerData extends Packet<ServerPacketListener> {
-    private final int playerCount;
-    private final List<PlayerAchievementData> data;
+    private final UUID seq;
+    private final Either<String, PlayerProgress> result;
 
     public PacketServerPlayerData(@NotNull PacketByteBuf buf) {
         super(buf);
-        this.playerCount = buf.readVarInt();
-        this.data = buf.readWithCodec(PlayerAchievementData.CODEC.list());
+        this.seq = buf.readUUID();
+        this.result = buf.readEither(PacketByteBuf::readString, b -> b.readWithCodec(PlayerProgress.CODEC));
     }
 
-    public PacketServerPlayerData(int playerCount, @NotNull Collection<PlayerAchievementData> data) {
+    public PacketServerPlayerData(@NotNull UUID seq, @NotNull Either<@NotNull String, @NotNull PlayerProgress> result) {
         super(PacketByteBuf.EMPTY);
-        this.playerCount = playerCount;
-        this.data = new ArrayList<>(data);
+        this.seq = seq;
+        this.result = result;
     }
 
     @Override
     public void write(@NotNull PacketByteBuf buf) {
-        buf.writeVarInt(playerCount);
-        buf.writeWithCodec(data, PlayerAchievementData.CODEC.list());
+        buf.writeUUID(seq);
+        buf.writeEither(result, (s, b) -> b.writeString(s), (data, b) -> b.writeWithCodec(data, PlayerProgress.CODEC));
     }
 
     @Override
@@ -41,20 +41,11 @@ public class PacketServerPlayerData extends Packet<ServerPacketListener> {
         packetListener.handle(this);
     }
 
-    /**
-     * Returns the number of players that have the player data in the database.
-     * @return the player count
-     */
-    public int getPlayerCount() {
-        return playerCount;
+    public @NotNull UUID getSeq() {
+        return seq;
     }
 
-    /**
-     * Returns the list of player achievement data. This collection might not contain all the data, so you should not
-     * "sync" the data with the data you have. Instead, you should add entries to the existing data set.
-     * @return the list
-     */
-    public @NotNull Collection<PlayerAchievementData> getData() {
-        return data;
+    public @NotNull Either<@NotNull String, @NotNull PlayerProgress> getResult() {
+        return result;
     }
 }

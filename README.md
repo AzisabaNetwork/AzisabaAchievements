@@ -1,38 +1,71 @@
 # AzisabaAchievements
 
-## Player progress
+## Stats and unlocks
 
-Achievement definitions (criteria, names, rewards) live in this plugin. Progress counts come from a `ProgressProvider`
-registered with Bukkit Services.
+Progress is tracked by **stats**. A stat is a network-wide value per player, registered in advance with a type.
+Each achievement can refer to one stat and a threshold; many achievements can share the same stat.
+Unlocks are permanent and stored separately from stat values.
 
-By default, a built-in provider stores progress in the `player_achievements` table (through the proxy). It is
-registered with `ServicePriority.Lowest`, so it is only used when no other provider is registered. It supports
-`addProgress` and `setProgress`; stored counts are clamped to `0..required count`.
+| Type      | Meaning                     | Achievement is met when      |
+|-----------|-----------------------------|------------------------------|
+| `COUNTER` | Additive count              | value >= threshold           |
+| `MAX`     | Best record (higher wins)   | value >= threshold           |
+| `MIN`     | Best record (lower wins, e.g. time) | a record exists and value <= threshold |
+| `FLAG`    | On/off                      | value is set (threshold is ignored) |
 
-To manage progress elsewhere, register your own `ProgressProvider` with a higher priority:
+Operations: `add` (COUNTER only), `record` (MAX/MIN keep the better value, FLAG turns on), `set` (overwrites
+unconditionally), `reset` (removes the record).
+
+An achievement without a stat is only unlocked directly (command or `AchievementManager#unlockAchievement`).
+When a stat or an achievement threshold changes, players who now meet the condition are unlocked at their next sync.
+
+### Commands
+
+Velocity:
+
+```text
+/vachievements stat create <key> <COUNTER|MAX|MIN|FLAG>
+/vachievements stat delete <key>          # refused while an achievement refers to the stat
+/vachievements stat list
+/vachievements stat info <key>
+/vachievements achievement <key> set stat none|<stat> [threshold]
+/vachievements player <player> info|unlock <achievement>|revoke <achievement>
+```
+
+Spigot:
+
+```text
+/achievements create <key> <point> [<stat> [threshold]]
+/achievements stat <add|record|set|reset> <player> <stat> [value]
+/achievements unlock <player> <achievement>
+```
+
+### Custom stat providers
+
+By default, a built-in provider stores stat values in the `player_stats` table (through the proxy). It is
+registered with `ServicePriority.Lowest`. To manage stat values elsewhere, register your own `StatProvider`:
 
 ```java
 Bukkit.getServicesManager().register(
-        ProgressProvider.class, impl, plugin, ServicePriority.Normal);
+        StatProvider.class, impl, plugin, ServicePriority.Normal);
 ```
 
-`getProgress(uuid)` must be keyed by this plugin's achievement keys (for example `azisaba:general/foo`).
-Missing keys are treated as 0.
+`getStats(uuid)` returns values keyed by stat key (for example `azisaba:kills`), and must omit stats that have no
+record. Unlock evaluation always happens in this plugin. Providers may override `updateStat(uuid, stat, operation,
+value)` to accept writes from `AchievementManager#updateStat` and the commands above.
 
-After progress changes, fire `ProgressUpdatedEvent` so unlocks and the GUI can refresh without a rejoin:
+After values change, fire `ProgressUpdatedEvent` so unlocks and the GUI refresh without a rejoin:
 
 ```java
 new ProgressUpdatedEvent(player.getUniqueId()).callEvent();
 ```
 
-Providers may optionally override `addProgress(uuid, key, amount)` and `setProgress(uuid, key, count)` to accept
-writes. When they do, `AchievementManager#progressAchievement` / `AchievementManager#setAchievementProgress` and the
-following Spigot commands write through the provider, then refresh the cache and send unlocks:
+### Upgrading from 1.x
 
-```text
-/achievements progress <player> <key> <amount>
-/achievements setprogress <player> <key> <count>
-```
+2.0.0 changes the network protocol and the database schema. Update Velocity and every Spigot server together.
+On first start, the proxy migrates existing data: each achievement with a count gets a `COUNTER` stat with the same
+key and a threshold equal to the old count, `player_achievements` is copied into `player_stats` / `player_unlocks`,
+and the old table and column are dropped. `ProgressProvider` was replaced by `StatProvider`.
 
 ## Achievement rewards
 
